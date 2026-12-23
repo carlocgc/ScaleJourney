@@ -6,6 +6,7 @@ import { loadMesh, surface, dress, instanced } from '../render/mesh.js';
 import { rng } from './quantum.js';
 import { stage } from '../shots.js';
 import { smooth } from '../engine.js';
+import { pick } from '../quality.js';
 
 const V = (...a) => new THREE.Vector3(...a);
 const tube = (pts, r, n = 120, seg = 8) => dress(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), n, r, seg));
@@ -19,7 +20,7 @@ export async function build(ctx) {
   const [gT, gA, gB] = await Promise.all(['tardigrade', 'ant', 'bee'].map(n => loadMesh(world, `models/${n}.mesh.gz`)));
 
   // ---- E. coli: 2 um long, 0.8 um wide; flagella 20 nm, fimbriae 7 nm
-  const eco = new THREE.Group(), cap = new THREE.SphereGeometry(0.2, 128, 96); { const p = cap.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i); p.setY(i, y + Math.sign(y) * 0.3 * Math.min(1, Math.abs(y) / 0.012)); } }
+  const eco = new THREE.Group(), cap = new THREE.SphereGeometry(0.2, pick(128, 64), pick(96, 48)); { const p = cap.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i); p.setY(i, y + Math.sign(y) * 0.3 * Math.min(1, Math.abs(y) / 0.012)); } }
   eco.add(new THREE.Mesh(dress(cap), surface({ head: NB, vertBody: 'float q=tn(pos*1.3+.2).r-.5; pos+=nor*q*.030;', transparent: false,
     body: `n=nb(n,l*2.1,.012,.012); n=nb(n,l*7.+.3,.0035,.006); n=nb(n,l*23.+.7,.0011,.004); s.n=n; float m=tn(l*2.6).r,k=tn(l*11.).r; s.alb=mix(vec3(.20,.42,.33),vec3(.50,.66,.42),smoothstep(.3,.7,m))*(.7+.6*k); s.rough=.38; s.wrap=.4; float rim=pow(1.-sat(dot(n,v)),2.2); s.sss=vec3(.55,.9,.6)*.55; glow=vec3(.50,.85,.62)*rim*.16; s.ao=.75+.5*(k-.5);` })));
   const fl = surface({ body: 's.alb=vec3(.62,.70,.50); s.rough=.4; s.wrap=.5; s.sss=vec3(.4,.5,.3);' });
@@ -35,7 +36,7 @@ export async function build(ctx) {
   world.add('rbc', rbc, { min: 0.0015, max: 5, radius: 1.4, update: s => cells.forEach((m, i) => { const w = s.time * (0.10 + 0.03 * i) + i * 2; m.quaternion.setFromUnitVectors(V(0, 1, 0), V(...stage(m.userData.e[0] + 0.12 * Math.cos(w), m.userData.e[1] + 0.12 * Math.sin(w), 0.75)).normalize()); }) });
 
   // ---- one human hair, lying across the skin
-  const HL = 60, hg = new THREE.CylinderGeometry(0.5, 0.5, HL, 96, 900, true), hair = new THREE.Mesh(dress(hg), surface({
+  const HL = 60, hg = new THREE.CylinderGeometry(0.5, 0.5, HL, pick(96, 40), pick(900, 300), true), hair = new THREE.Mesh(dress(hg), surface({
     head: NB + `vec3 cut(vec3 l){ float a=atan(l.z,l.x); float y=l.y*13.+tn(vec3(cos(a)*.16,l.y*.09,sin(a)*.16)).r*5.+tn(vec3(cos(a)*.5,l.y*.4,sin(a)*.5)+.4).b*2.2; float i=floor(y),f=fract(y); return vec3(f,hash11(i),i); }`,
     vertBody: 'float y=pos.y; pos.xz+=vec2(sin(y*.11)*.9+sin(y*.05+1.)*1.4-.77*1.4,sin(y*.09+2.)*.0)*(1.-exp(-y*y*.02)); float yy=pos.y*13.+tn(vec3(position.x*.32,position.y*.09,position.z*.32)).r*5.; pos.xz+=normalize(position.xz)*(fract(yy)*.010);',
     body: `vec3 k=cut(l); float e=.004; vec3 ax=vec3(0,1,0); float up=smoothstep(.90,1.,k.x)+smoothstep(.12,0.,k.x)*.6; n=normalize(n+ax*(.10-1.3*smoothstep(.90,1.,k.x))); n=nb(n,l*vec3(1.,.12,1.)*2.7,.012,.01); n=nb(n,l*6.,.0035,.008); s.n=n; float m=tn(l*vec3(.4,.05,.4)).r; s.alb=mix(vec3(.085,.040,.018),vec3(.23,.115,.05),m)*(1.-.45*smoothstep(.12,0.,k.x)); s.rough=.33+.15*k.y; s.f0=.055; s.wrap=.25; s.sss=vec3(.55,.24,.08)*.35; s.ao=1.-.5*smoothstep(.10,0.,k.x);` }));
@@ -60,7 +61,7 @@ export async function build(ctx) {
   })); egg.renderOrder = 20; world.add('egg', egg, { min: 0.002, max: 6, radius: 0.85, update: () => { egg.updateMatrixWorld(true); egg.material.uniforms.uInv.value.copy(egg.matrixWorld).invert(); } });
 
   // follicle cells still clinging to it, about 10 um each
-  const cg = dress(new THREE.IcosahedronGeometry(1, 8)), cm = []; for (let i = 0; i < 700 && cm.length < 230; i++) { const d = V(R() - 0.5, R() - 0.5, R() - 0.5); if (d.length() > 0.5) continue; d.normalize(); const f = d.dot(V(...stage(-0.25, 0.3, 0.9)).normalize()); if (f > 0.30 + 0.25 * R()) continue; const r = 0.785 + 0.10 * R() * R(), s = 0.038 + 0.016 * R(); cm.push(new THREE.Matrix4().compose(d.multiplyScalar(r), new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), d.clone().normalize()), V(s, s * (0.8 + 0.6 * R()), s * (0.85 + 0.3 * R())))); }
+  const cg = dress(new THREE.IcosahedronGeometry(1, pick(8, 4))), cm = []; for (let i = 0; i < 700 && cm.length < 230; i++) { const d = V(R() - 0.5, R() - 0.5, R() - 0.5); if (d.length() > 0.5) continue; d.normalize(); const f = d.dot(V(...stage(-0.25, 0.3, 0.9)).normalize()); if (f > 0.30 + 0.25 * R()) continue; const r = 0.785 + 0.10 * R() * R(), s = 0.038 + 0.016 * R(); cm.push(new THREE.Matrix4().compose(d.multiplyScalar(r), new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), d.clone().normalize()), V(s, s * (0.8 + 0.6 * R()), s * (0.85 + 0.3 * R())))); }
   world.add('egg', new THREE.Mesh(instanced(cg, cm), surface({ instanced: true, head: NB, vertBody: 'pos*=1.+(tn(pos*.28+inst[3].xyz*3.).r-.5)*.75;', body: 'n=nb(n,l*.45,.10,.06); s.n=n; float k=tn(l*.35+.4).r; s.alb=mix(vec3(.78,.42,.30),vec3(.42,.16,.20),smoothstep(.45,.70,k)); s.rough=.42; s.wrap=.45; s.sss=vec3(.95,.52,.34)*.65; float rim=pow(1.-sat(dot(n,v)),2.5); glow=vec3(1.,.66,.46)*rim*.14*uKeyCol;' })), { min: 0.002, max: 6, radius: 0.95 });
 
   // ---- tardigrade: a scan of a real one, turned back onto its feet
@@ -77,7 +78,7 @@ export async function build(ctx) {
 
   // ---- golf ball: 362 dimples in the usual icosahedral pattern, 0.25 mm deep
   const seeds = []; { const g = new THREE.IcosahedronGeometry(1, 5).attributes.position, seen = new Set(); for (let i = 0; i < g.count; i++) { const k = [g.getX(i), g.getY(i), g.getZ(i)].map(x => x.toFixed(3)).join(); if (!seen.has(k)) { seen.add(k); seeds.push(g.getX(i), g.getY(i), g.getZ(i)); } } }
-  const bg = new THREE.IcosahedronGeometry(0.5, 62), bp = bg.attributes.position, bn = bg.attributes.normal, ba = new Uint8Array(bp.count * 2), DR = 0.082, DD = 0.0062, rd = [...Array(seeds.length / 3)].map((_, i) => DR * (0.90 + 0.10 * Math.sin(i * 2.4)));
+  const bg = new THREE.IcosahedronGeometry(0.5, pick(62, 34)), bp = bg.attributes.position, bn = bg.attributes.normal, ba = new Uint8Array(bp.count * 2), DR = 0.082, DD = 0.0062, rd = [...Array(seeds.length / 3)].map((_, i) => DR * (0.90 + 0.10 * Math.sin(i * 2.4)));
   for (let i = 0; i < bp.count; i++) { const x = bp.getX(i) * 2, y = bp.getY(i) * 2, z = bp.getZ(i) * 2; let b = -1, bi = 0; for (let k = 0; k < seeds.length; k += 3) { const d = x * seeds[k] + y * seeds[k + 1] + z * seeds[k + 2]; if (d > b) { b = d; bi = k; } } const a = Math.acos(Math.min(1, b)), q = a / rd[bi / 3] * 0.98, n = V(x, y, z); let dep = 0; if (q < 1.12) { const s = Math.min(1, q); dep = DD * (1 - s * s); const e = q > 0.86 ? smooth(1.12, 0.86, q) : 1; dep *= e; const slope = 2 * DD * Math.min(q, 1) / (rd[bi / 3] * 0.5) * e, t = V(seeds[bi], seeds[bi + 1], seeds[bi + 2]).addScaledVector(n, -b).normalize(); if (a > 1e-3) n.addScaledVector(t, slope).normalize(); } const r = 0.5 - dep; bp.setXYZ(i, x * r, y * r, z * r); bn.setXYZ(i, n.x, n.y, n.z); ba[i * 2] = 255 * (1 - dep / DD * 0.25); ba[i * 2 + 1] = 200; }
   bg.setAttribute('aux', new THREE.BufferAttribute(ba, 2, true));
   const ball = new THREE.Mesh(bg, surface({ head: NB, body: `n=nb(n,l*5.,.0012,.006); s.n=n; float sc=smoothstep(.70,.80,tn(l*vec3(1.1,6.,1.1)).r)*smoothstep(.5,.7,tn(l*.9).b); s.alb=mix(vec3(.80,.79,.75),vec3(.52,.46,.38),sc*.5+.10*tn(l*.7).r); s.rough=.20+.3*sc; s.f0=.05; s.wrap=.12; s.sss=vec3(.8,.76,.68)*.25; s.ao=ao*mix(.55,1.,smoothstep(-.5,-.1,l.y));` }));

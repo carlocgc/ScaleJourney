@@ -5,6 +5,7 @@ import { VERT_SCREEN } from '../render/glsl.js';
 import { RAY, B } from './back.js';
 import { smooth, CAM_DIST } from '../engine.js';
 import * as A from '../astro.js';
+import { LITE, pick } from '../quality.js';
 
 const V = (...a) => new THREE.Vector3(...a), fm = 1e-15, pm = 1e-12;
 export const rng = seed => () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
@@ -32,7 +33,8 @@ let table;
 export function columnTable() { // log10 of the column density along a line of sight that misses the nucleus by b
   if (table) return table; const W = 256, d = new Float32Array(W * ELS.length * 4);
   ELS.forEach((el, k) => { for (let i = 0; i < W; i++) { const b = ((i + 0.5) / W) ** 2 * RT; let s = 0; for (let j = 0; j < 400; j++) { const u = (j + 0.5) / 400, z = u * u * RT * 1.5, dz = 2 * u / 400 * RT * 1.5; s += 2 * density(el, Math.hypot(b, z)) * dz; } const o = (k * W + i) * 4; d[o] = Math.log10(Math.max(s, 1e-12)); d[o + 1] = Math.log10(Math.max(density(el, b), 1e-14)); } });
-  table = new THREE.DataTexture(d, W, ELS.length, THREE.RGBAFormat, THREE.FloatType); table.minFilter = table.magFilter = THREE.LinearFilter; table.needsUpdate = true; return table;
+  table = new THREE.DataTexture(LITE ? Uint16Array.from(d, THREE.DataUtils.toHalfFloat) : d, W, ELS.length, THREE.RGBAFormat, pick(THREE.FloatType, THREE.HalfFloatType)); // phones cannot smooth 32-bit textures
+  table.minFilter = table.magFilter = THREE.LinearFilter; table.needsUpdate = true; return table;
 }
 export const CLOUD = /* glsl */`uniform sampler2D tCol; float column(float b,float el){ float u=sqrt(sat(b/330.)); return pow(10.,texture(tCol,vec2(u,(el+.5)/5.)).r); } // electrons per square pm
 vec3 cloudCol(float s,vec3 tint){ float k=log(1.+s*2.2e4)*.17; return tint*(k*k*1.1+k*.10)+vec3(1.,.95,.9)*pow(k,5.)*1.1; }`;
@@ -54,7 +56,7 @@ export async function build(ctx) {
     vert: VERT_SCREEN, lib: RAY, ...OVER, uniforms: { ...B, uA: { value: 1 }, uOct: { value: 0 }, uOct0: { value: 0 }, uQ: { value: V() } },
     frag: /* glsl */`varying vec2 vUv; uniform float uA,uOct,uOct0; uniform vec3 uQ;
     vec2 zoomNoise(vec3 p){ float n=0.,m=0.,w=0.; for(float i=-1.;i<4.;i++){ float o=uOct+i,id=i-uOct0,s=exp2(o)*.22,k=sin(PI*sat((o+1.)/5.)); vec3 h=hash31(mod(id,97.)+.5); vec4 t=tn(p*s+h+uTime*.012*(h-.5)*2.); n+=k*ridge(t.r); m+=k*t.b; w+=k; } return vec2(n,m)/w; }
-    void main(){ vec3 rd=ray(vUv); vec4 o=vec4(0); float j=ignT(gl_FragCoord.xy); const float N=34.; float t0=${(CAM_DIST - 0.75).toFixed(3)},dt=1.5/N;
+    void main(){ vec3 rd=ray(vUv); vec4 o=vec4(0); float j=ignT(gl_FragCoord.xy); const float N=${pick(34, 24)}.; float t0=${(CAM_DIST - 0.75).toFixed(3)},dt=1.5/N;
       for(float i=0.;i<N;i++){ vec3 p=uCam+rd*(t0+(i+j)*dt); vec3 q=p-uQ; float r=length(q); vec2 n=zoomNoise(p); float fil=smoothstep(.74,.97,n.x),lump=smoothstep(.52,.74,n.y);
         vec3 dir=q/max(r,1e-3); float ray0=tn(dir*.55+vec3(0,0,uTime*.01)).r,str=smoothstep(.52,.80,ridge(ray0))*exp(-r*2.2)*.9; // field lines run out of the charge
         float d=(fil*fil*1.1+lump*.16)*smoothstep(.75,.2,abs(t0+(i+j)*dt-${CAM_DIST.toFixed(3)}))+str*1.4; vec3 col=mix(vec3(.30,.16,.95),vec3(.10,.62,1.),smoothstep(.35,.75,n.y)); col=mix(col,vec3(1.,.36,.62),smoothstep(.60,.80,n.y)*.8)+str*vec3(.75,.55,1.);
@@ -90,7 +92,7 @@ export async function build(ctx) {
     const uni = { uA: { value: 1 }, uSteps: { value: 12 }, uBig: { value: 0 } }; const m = new THREE.Mesh(g, material({ ...OVER, uniforms: uni, vert: /* glsl */`attribute vec4 iP; attribute vec3 iK; varying vec3 vC,vW; varying float vS; varying vec4 vK; void main(){ vec4 c=modelMatrix*vec4(iP.xyz,1.); vS=length(modelMatrix[0].xyz)*iP.w; vC=c.xyz; vK=vec4(iK,0); vec3 d=c.xyz-uCam; float D=length(d),R=vS*1.33; vec3 f=d/D,x=normalize(cross(f,vec3(.01,1.,.0))),y=cross(x,f); float e=D>R*1.05?R*D/sqrt(D*D-R*R):R*3.; vW=c.xyz+(x*position.x+y*position.y)*e; if(D<R*1.05){ mat3 v=transpose(mat3(viewMatrix)); vW=uCam-v[2]+v[0]*position.x+v[1]*position.y; } gl_Position=projectionMatrix*viewMatrix*vec4(vW,1.); }`, frag: nucleon })); m.frustumCulled = false;
     world.add(id, m, { scene: 'vol', unit, min, max, pos, radius: 1.2, update: s => { const c = U.uCam.value, k = unit / s.W, t = s.time, pz = m.position; // sort back to front, with a little Fermi motion
       const Q = P.map((p, i) => { const w = i ? 0.10 : 0; return [p[0] + w * Math.sin(t * 0.9 + i * 2.1), p[1] + w * Math.sin(t * 1.1 + i * 1.3), p[2] + w * Math.sin(t * 0.8 + i * 3.7)]; }), D = Q.map(q => (q[0] * k + pz.x - c.x) ** 2 + (q[1] * k + pz.y - c.y) ** 2 + (q[2] * k + pz.z - c.z) ** 2); ix.sort((a, b) => D[b] - D[a]);
-      const big = radius * 2 * unit / s.W, hush = lead ? 1 - 0.86 * smooth(0.2, 0.36, big) : 1; ix.forEach((i, o) => { buf.set([...Q[i], radius], o * 4); kd.set([(i * 0.618) % 1, protons.has(i) ? 1 : 0, i || !lead ? hush : 1], o * 3); }); aP.needsUpdate = aK.needsUpdate = true; uni.uBig.value = smooth(0.06, 0.3, big); uni.uSteps.value = Math.round(8 + 26 * smooth(0.03, 0.4, big)); uni.uA.value = 1 - smooth(3, 17, big); } });
+      const big = radius * 2 * unit / s.W, hush = lead ? 1 - 0.86 * smooth(0.2, 0.36, big) : 1; ix.forEach((i, o) => { buf.set([...Q[i], radius], o * 4); kd.set([(i * 0.618) % 1, protons.has(i) ? 1 : 0, i || !lead ? hush : 1], o * 3); }); aP.needsUpdate = aK.needsUpdate = true; uni.uBig.value = smooth(0.06, 0.3, big); uni.uSteps.value = Math.round(pick(8, 6) + pick(26, 12) * smooth(0.03, 0.4, big)); uni.uA.value = 1 - smooth(3, 17, big); } });
     return m; };
   const NUC = J.byId.c12nucleus.pos.map(v => v / fm), PRO = J.byId.proton.pos.map(v => v / fm);
   const c12 = place(12, 5, 1.62, 2.1, PRO.map((v, i) => v - NUC[i]));

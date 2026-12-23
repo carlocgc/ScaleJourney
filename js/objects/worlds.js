@@ -5,6 +5,7 @@ import { ribbon, points, volume, blackbody } from '../render/kit.js';
 import { billboard, rng } from './quantum.js';
 import * as A from '../astro.js';
 import { smooth } from '../engine.js';
+import { pick } from '../quality.js';
 
 const V = (...a) => new THREE.Vector3(...a), M4 = () => new THREE.Matrix4(), f3 = a => `vec3(${a.map(v => v.toFixed(4)).join(',')})`;
 const NB = /* glsl */`vec3 nb(vec3 n,vec3 q,float k,float e){ vec3 g=vec3(tn(q+vec3(e,0,0)).r,tn(q+vec3(0,e,0)).r,tn(q+vec3(0,0,e)).r)-tn(q).r; g/=e; return normalize(n-k*(g-dot(g,n)*n)); }`;
@@ -13,7 +14,7 @@ const GLOBE = { vertHead: 'varying vec3 vAx;', vertBody: 'vAx=mat3(m)*vec3(0,1,0
 const FRAME = 'vec3 N=normalize(vN),E=normalize(cross(normalize(vAx),N)+1e-6),Un=cross(N,E); float g0=dot(N,uKeyDir);';
 
 export async function build(ctx) {
-  const { world, J, ui } = ctx, T = (n, o) => world.tex(`tex/${n}.webp`, { repeat: true, ...o }), globe = (sx = 192, sy = 120, flat = 1) => { const g = new THREE.SphereGeometry(0.5, sx, sy); if (flat !== 1) g.scale(1, flat, 1), g.computeVertexNormals(); return dress(g); };
+  const { world, J, ui } = ctx, T = (n, o) => world.tex(`tex/${n}.webp`, { repeat: true, ...o }), globe = (sx = pick(192, 96), sy = pick(120, 64), flat = 1) => { const g = new THREE.SphereGeometry(0.5, sx, sy); if (flat !== 1) g.scale(1, flat, 1), g.computeVertexNormals(); return dress(g); };
   /** Fixed world orientation: longitude `lon` faces the camera at the object's stop, its pole tipped `tip` toward us and rolled `roll`. */
   const aim = (node, id, lon = 0, tip = 0, roll = 0) => { const s = J.byId[id], B = J.pose(s.t).B, D = Math.PI / 180; const m = M4().makeBasis(V(...B[0]), V(...B[1]), V(...B[2])).multiply(M4().makeRotationZ(-roll * D)).multiply(M4().makeRotationX(tip * D)).multiply(M4().makeRotationY((-90 - lon) * D)); node.quaternion.setFromRotationMatrix(m); return node; };
 
@@ -55,7 +56,7 @@ export async function build(ctx) {
   const star = (id, { T: temp, dT = 0.06, limb, gain, k, warp = 0.4, disp = 0, dk = 1, fine = 0.35, seed = 0, spots = '', soft = 0, cells = false, hue = 1, spin = 0.004, pow = 1.6, tip = 0 }) => {
     const c = blackbody(temp), hot = blackbody(temp * (1 + dT)), cool = blackbody(temp * (1 - dT * 1.6)), r4 = t => t ** 4, S = seed.toFixed(3);
     const D = disp ? `float bl(vec3 q){ return (tnl(q*${(dk * 0.32).toFixed(3)}+${S}+vec3(0,uTime*.0011,0),2.5).r-.5)*1.7+(tnl(q*${(dk * 0.8).toFixed(3)}+${S}+.4+vec3(uTime*.0016,0,0),2.5).b-.5)*.5; }` : '';
-    const m = new THREE.Mesh(new THREE.SphereGeometry(0.5, disp ? 256 : 160, disp ? 160 : 100), surface({ cast: false, vertHead: D, vertBody: disp ? `pos=position*(1.+${disp.toFixed(3)}*bl(normalize(position)));` : '', head: D + NB, transparent: soft > 0, depthWrite: true,
+    const m = new THREE.Mesh(new THREE.SphereGeometry(0.5, disp ? pick(256, 128) : pick(160, 96), disp ? pick(160, 80) : pick(100, 64)), surface({ cast: false, vertHead: D, vertBody: disp ? `pos=position*(1.+${disp.toFixed(3)}*bl(normalize(position)));` : '', head: D + NB, transparent: soft > 0, depthWrite: true,
       body: /* glsl */`vec3 q=normalize(l); ${disp ? `{ vec3 g=vec3(bl(q+vec3(.03,0,0)),bl(q+vec3(0,.03,0)),bl(q+vec3(0,0,.03)))-bl(q); g=mat3(modelMatrixR)*(g/.03); n=normalize(n-${(disp * 0.8).toFixed(3)}*(g-dot(g,n)*n)); }` : ''} float mu=sat(dot(n,v)); vec3 w=q*${k.toFixed(3)}+${S}; w+=(vec3(tn(w*.37+uTime*.0009).r,tn(w*.37+.31-uTime*.0008).b,tn(w*.37+.67).r)-.5)*${warp.toFixed(3)};
       float c1=1.-smoothstep(.10,.62,tn(w+uTime*.0006).g),c2=1.-smoothstep(.08,.60,tn(w*3.7+.3-uTime*.0012).g),c3=1.-smoothstep(.1,.6,tn(w*13.+uTime*.002).a),lf=tn(w*.33+.5).r; float x=sat(c1*.52+c2*${fine.toFixed(2)}+c3*${(fine * 0.55).toFixed(2)}+(lf-.5)*.9-.05); ${cells ? 'x=sat((1.-tnl(w,1.).g)*1.55-.62+(tn(w*2.1+.2).r-.5)*.85+(tn(w*5.3+uTime*.0011).b-.5)*.45+(c2-.5)*.10);' : ''} float dark=0.,fac=0.; ${spots}
       vec3 cc=mix(${f3(cool)}*${r4(1 - dT * 1.6).toFixed(4)},${f3(hot)}*${r4(1 + dT).toFixed(4)},pow(x,${pow.toFixed(2)}))*(1.-dark)+fac*${f3(hot)}*pow(1.-mu,1.5); vec3 ld=1.-${f3(limb)}*(1.-mu)-${f3(limb.map(u => (1 - u) * 0.45))}*pow(1.-mu,2.); ${hue !== 1 ? `cc*=pow(max(cc,1e-4)/max(cc.r,max(cc.g,cc.b)),vec3(${(hue - 1).toFixed(2)}));` : ''} glow=cc*max(ld,0.)*${gain.toFixed(2)}; s.alb=vec3(0); s.ao=0.; s.f0=0.; ${soft ? `alpha=smoothstep(0.,${soft.toFixed(2)},mu);` : ''}`.replace('modelMatrixR', 'vR') }));
@@ -122,16 +123,16 @@ export async function build(ctx) {
 
   // ---- heliosphere: where the Sun's wind gives way to the wind between the stars
   { const nose = V(...A.ecliptic([Math.cos(255.4 * Math.PI / 180) * 0.996, Math.sin(255.4 * Math.PI / 180) * 0.996, 0.089])), h = volume([330, 330, 330], /* glsl */`
-      const float N=56.; float dt=(t1-t0)/N; for(float i=0.;i<N;i++){ vec3 p=o+d*(t0+(i+j)*dt); float r=length(p); vec3 e=p/max(r,1e-3); float c=dot(e,uNose); float R=113.*pow(2./(1.35+c),.38); vec3 q=p*.0042; float n1=tn(q*.8-uNose*uTime*.002).r,n2=tn(q*2.3+.3-uNose*uTime*.004).b; R*=1.+.10*(n1-.5)*(1.4-c);
+      const float N=${pick(56, 20)}.; float dt=(t1-t0)/N; for(float i=0.;i<N;i++){ vec3 p=o+d*(t0+(i+j)*dt); float r=length(p); vec3 e=p/max(r,1e-3); float c=dot(e,uNose); float R=113.*pow(2./(1.35+c),.38); vec3 q=p*.0042; float n1=tn(q*.8-uNose*uTime*.002).r,n2=tn(q*2.3+.3-uNose*uTime*.004).b; R*=1.+.10*(n1-.5)*(1.4-c);
         float hp=exp(-pow((r-R)/(5.+3.*n2),2.)),wall=exp(-pow((r-R*(1.10+.06*n1))/11.,2.))*pow(sat(c*.5+.55),3.),ts=exp(-pow((r-R*.72)/3.5,2.)); float sheath=smoothstep(R*.72,R*.76,r)*smoothstep(R,R*.95,r),in_=smoothstep(R*.72,R*.55,r)*exp(-r/46.); float str=.35+1.3*smoothstep(.35,.7,n2);
         float bow=exp(-pow((r-R*1.42)/16.,2.))*pow(sat(c),2.)*.35; float fade=smoothstep(330.,215.,r);
         vec3 e1=vec3(.16,.34,1.)*hp*.85*str+vec3(.62,.24,.95)*wall*.55*str+vec3(1.,.52,.26)*ts*.20+vec3(.10,.22,.62)*sheath*.17*str+vec3(1.,.62,.34)*in_*.12+vec3(.3,.25,.8)*bow*.25; acc.rgb+=e1*fade*dt*.0105; }  acc*=uA; acc.a=0.;`, { head: 'uniform vec3 uNose; uniform float uA;', uniforms: { uNose: { value: nose }, uA: { value: 1 } } });
     world.add('heliosphere', h, { scene: 'vol', unit: A.AU, pos: () => A.SUN_POS, min: 0.006, max: 7, radius: 1.5, update: s => { h.material.uniforms.uA.value = smooth(0.008, 0.05, s.frac) * (1 - smooth(0.95, 2.4, s.frac)); const a = smooth(0.18, 0.32, s.frac) * (1 - smooth(0.7, 1.1, s.frac)), P = (v, r) => A.add(A.SUN_POS, A.mul([v.x, v.y, v.z], r * A.AU)); if (a > 0.02) { ui.labels.push({ pos: P(nose, 128), text: 'heliopause', a: a * 0.75, size: 0.9, align: 'center', dx: 0, dy: -16 }, { pos: P(nose, 170), text: 'we are flying this way', a: a * 0.6, size: 0.85, align: 'center', dx: 0, dy: 10 }); } } }); }
 
   // ---- Oort cloud: a flattened heart inside a round, thin shell of comets
-  { const R = rng(17), n = 90000, D = new Float32Array(n * 4), gs = () => { let u; do u = R(); while (!u); return Math.sqrt(-2 * Math.log(u)) * Math.cos(6.2832 * R()); };
+  { const R = rng(17), n = pick(90000, 40000), D = new Float32Array(n * 4), gs = () => { let u; do u = R(); while (!u); return Math.sqrt(-2 * Math.log(u)) * Math.cos(6.2832 * R()); };
     for (let i = 0; i < n; i++) { const inner = R() < 0.36, r = inner ? 2 * (20 / 2) ** (R() ** 0.8) : 20 * (1 - R() * (1 - (100 / 20) ** -0.55)) ** (-1 / 0.55); let v = A.norm([gs(), gs(), gs()]); if (inner) { v = A.norm([v[0], v[1], v[2] * (0.12 + 0.5 * (r / 20) ** 1.5)]); v = A.ecliptic(v); } D.set([...A.mul(v, r), (0.10 + 0.5 * R() ** 5) * (inner ? 0.30 : 1)], i * 4); }
     const p = points(D, { col: [0.62, 0.78, 1], size: 0.95, max: 1.6, grow: 0.5 }); world.add('oort', p, { unit: 1000 * A.AU, pos: () => A.SUN_POS, min: 0.004, max: 40, radius: 0.55, update: s => { p.userData.u.uGain.value = 1.15 * smooth(0.006, 0.05, s.frac) * (0.45 + 0.55 * smooth(0.05, 0.4, s.frac)) * (1 - smooth(5, 34, s.frac)); } });
-    const g = volume([100, 100, 100], 'const float N=30.; float dt=(t1-t0)/N; for(float i=0.;i<N;i++){ vec3 p=o+d*(t0+(i+j)*dt); float r=length(p); float n=tn(p*.007).r; acc.rgb+=vec3(.20,.34,.80)*(exp(-r/7.)*.9+.055*smoothstep(100.,55.,r)*smoothstep(8.,40.,r)*(.4+1.2*n))*dt*.017; } acc*=uA; acc.a=0.;', { head: 'uniform float uA;', uniforms: { uA: { value: 1 } } });
+    const g = volume([100, 100, 100], `const float N=${pick(30, 14)}.; float dt=(t1-t0)/N; for(float i=0.;i<N;i++){ vec3 p=o+d*(t0+(i+j)*dt); float r=length(p); float n=tn(p*.007).r; acc.rgb+=vec3(.20,.34,.80)*(exp(-r/7.)*.9+.055*smoothstep(100.,55.,r)*smoothstep(8.,40.,r)*(.4+1.2*n))*dt*.017; } acc*=uA; acc.a=0.;`, { head: 'uniform float uA;', uniforms: { uA: { value: 1 } } });
     world.add('oort', g, { scene: 'vol', unit: 1000 * A.AU, pos: () => A.SUN_POS, min: 0.006, max: 12, radius: 0.9, update: s => { g.material.uniforms.uA.value = smooth(0.01, 0.08, s.frac) * (1 - smooth(3, 11, s.frac)); } }); }
 }

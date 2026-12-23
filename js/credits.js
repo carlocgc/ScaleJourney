@@ -83,6 +83,7 @@ The MIT licence in the root of the repository covers the code, not these files. 
 
 - **Share-alike:** \`data/stars.bin.gz\` and \`data/nearstars.json\` come from HYG and stay ${a('CC BY-SA 4.0', LICENCES['CC BY-SA 4.0'])}. \`tex/cmb.webp\` comes from Planck and stays ${a('CC BY-SA 3.0 IGO', LICENCES['CC BY-SA 3.0 IGO'])}.
 - **Made for this film:** \`data/web.bin.gz\` and \`data/flow.bin.gz\` were computed here and are MIT.
+- **Lighter copies:** the files in \`lite/\` are smaller versions of the ones with the same name, made for phones: pictures resized, models simplified, the galaxy survey thinned. They keep the same licences.
 - **Fonts:** the licence texts are in \`fonts/\`.
 ${CREDITS.map(([title, rows, note]) => `
 ## ${title}

@@ -2,7 +2,7 @@
 
 One unbroken zoom from a quark to the observable universe, at true scale. A six-minute film you can pause and explore, running live in your browser.
 
-**[Watch it here](https://carlocgc.github.io/ScaleJourney/)** (about 65 MB to download; best on a computer with a graphics card)
+**[Watch it here](https://carlocgc.github.io/ScaleJourney/)** (about 65 MB to download on a computer, 30 MB on a phone or tablet)
 
 [![A person leaning on a block of the Great Pyramid](docs/images/person.jpg)](https://carlocgc.github.io/ScaleJourney/)
 
@@ -23,7 +23,15 @@ The view starts smaller than a proton and widens by about 45 powers of ten witho
 | Left, right | previous and next object |
 | Scroll, or drag the timeline | move through the film in both directions |
 | Drag the picture | look around |
-| Sources (bottom right) | every source, credit and licence, and what is real or invented |
+| Sources | every source, credit and licence, and what is real or invented |
+
+On a phone or tablet: tap to pause, swipe up or down to travel, pinch to zoom, and drag sideways to look around.
+
+## Phones and tablets
+
+Touch devices get a lighter build of the same film: smaller pictures, simpler models, fewer particles and cheaper lighting. Sizes, text and timing are the same. It starts at a modest resolution, then raises or lowers it to suit the device.
+
+The choice is automatic. Add `?quality=lite` or `?quality=full` to the address to override it, for example on a laptop with weak graphics.
 
 ## How honest is it?
 
@@ -40,7 +48,7 @@ The view starts smaller than a proton and widens by about 45 powers of ten witho
 
 Then open the address it prints, normally http://localhost:8080. It needs Node 18 or newer, or any static file server, and a browser with WebGL 2. There is no build step and nothing to install. Once downloaded, it works offline.
 
-It has only been tested in Chromium browsers. On slower graphics cards it lowers its resolution to stay smooth.
+It has only been tested in Chromium browsers, and the phone build only in Chromium's phone emulation. On slower graphics cards it lowers its resolution to stay smooth.
 
 ## Tests
 
@@ -49,6 +57,7 @@ It has only been tested in Chromium browsers. On slower graphics cards it lowers
 These need the server running, and Edge or Chrome (set `BROWSER_EXE` if yours is somewhere unusual):
 
     node tools/controls.mjs                                    # plays it and uses every control
+    node tools/touch.mjs                                       # the phone build: every gesture, and recovery from a lost GPU
     node tools/shoot.mjs --all --out shots --q ""              # a still of every object; --mid for halfway points
     node tools/shoot.mjs --run tools/pops.js --w 960 --h 540   # finds anything that appears too suddenly
     node tools/shoot.mjs --perf --w 1920 --h 1080 --q ""       # slowest moments

@@ -1,4 +1,5 @@
 // Shared GLSL. Everything works in "frame units": 1 = the width of the view.
+import { pick } from '../quality.js';
 
 export const COMMON = /* glsl */`
 precision highp float; precision highp sampler3D; precision highp sampler2D;
@@ -57,10 +58,10 @@ float shadow(vec3 p,vec3 n){ // one soft shadow map, always fitted to the frame,
   if(uShadowOn<.5) return 1.;
   vec4 q=uShadowMat*vec4(p+n*.0022,1.); vec3 s=q.xyz*.5+.5; vec2 e=min(s.xy,1.-s.xy); float edge=smoothstep(0.,.06,min(e.x,e.y)); if(edge<=0.||s.z>1.) return 1.;
   float a=ign(gl_FragCoord.xy)*6.283,o=0.,blk=0.,nb=0.; vec2 cs=vec2(cos(a),sin(a));
-  for(float i=0.;i<8.;i++){ float r=sqrt((i+.5)/8.),t=i*2.39996; vec2 d=vec2(cos(t),sin(t))*r; d=vec2(d.x*cs.x-d.y*cs.y,d.x*cs.y+d.y*cs.x)*uShadowSoft*.02; float z=textureLod(uShadow,s.xy+d,0.).r; if(z<s.z-.0002){blk+=z;nb++;} }
+  for(float i=0.;i<${pick(8, 4)}.;i++){ float r=sqrt((i+.5)/${pick(8, 4)}.),t=i*2.39996; vec2 d=vec2(cos(t),sin(t))*r; d=vec2(d.x*cs.x-d.y*cs.y,d.x*cs.y+d.y*cs.x)*uShadowSoft*.02; float z=textureLod(uShadow,s.xy+d,0.).r; if(z<s.z-.0002){blk+=z;nb++;} }
   if(nb<.5) return 1.; float pen=clamp((s.z-blk/nb)*uShadowSoft*.9,.0006,.02);
-  float wd=pen*.045+.00035; for(float i=0.;i<18.;i++){ float r=sqrt((i+.5)/18.),t=i*2.39996; vec2 d=vec2(cos(t),sin(t))*r; d=vec2(d.x*cs.x-d.y*cs.y,d.x*cs.y+d.y*cs.x)*pen; o+=sat((textureLod(uShadow,s.xy+d,0.).r-s.z+.0002+pen*.03)/wd+1.); }
-  return mix(1.,smoothstep(.0,1.,o/18.),edge); }
+  float wd=pen*.045+.00035; for(float i=0.;i<${pick(18, 6)}.;i++){ float r=sqrt((i+.5)/${pick(18, 6)}.),t=i*2.39996; vec2 d=vec2(cos(t),sin(t))*r; d=vec2(d.x*cs.x-d.y*cs.y,d.x*cs.y+d.y*cs.x)*pen; o+=sat((textureLod(uShadow,s.xy+d,0.).r-s.z+.0002+pen*.03)/wd+1.); }
+  return mix(1.,smoothstep(.0,1.,o/${pick(18, 6)}.),edge); }
 #endif
 float D_ggx(float nh,float a){ float a2=a*a,d=nh*nh*(a2-1.)+1.; return a2/(PI*d*d); }
 float V_smith(float nv,float nl,float a){ float k=a*.5; return .25/((nv*(1.-k)+k)*(nl*(1.-k)+k)); }

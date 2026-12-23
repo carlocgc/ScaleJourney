@@ -1,13 +1,15 @@
 // node --test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { OBJECTS } from '../js/data.js';
 import { SHOTS, TURNS, VOIDS, END_HOLD } from '../js/shots.js';
 import { makeJourney, CAM_DIST } from '../js/engine.js';
 import { UNITS, natural, sci, inUnit, niceBar } from '../js/format.js';
 import { comparison, speckTime } from '../js/ui.js';
-import { choose, STEPS } from '../js/render/governor.js';
+import { choose, STEPS, pace, LITE_STEPS, START } from '../js/render/governor.js';
+import { LITE, LIGHTER } from '../js/quality.js';
+import { share } from '../js/render/atoms.js';
 import { CREDITS, creditsHTML, creditsMarkdown } from '../js/credits.js';
 import { AU, LY, PC, len, sub, planet, SUN_POS, SUN_DIR, EARTH_CENTRE, radec } from '../js/astro.js';
 
@@ -141,6 +143,25 @@ test('the resolution guard drops when a frame is late, recovers only with room t
   for (let i = 1; i < STEPS.length; i++) for (let full = 2; full < 60; full += 0.5) { // cost follows the pixel count
     const at = k => full * STEPS[k] ** 2; if (choose(i, at(i)) < i) assert.ok(choose(i - 1, at(i - 1)) < i, `${full} ms at step ${i}`);
   }
+});
+
+/** Runs the phone guard for `seconds` on a device that needs `full` ms for a full-size frame, on a 60 Hz screen. Returns the sizes used, in order. */
+const phone = (full, seconds) => { let s = { step: START, good: 0, tried: false, wall: -1, until: 0 }; const used = [s.step]; for (let t = 0; t < seconds;) { const ms = Math.max(1, Math.ceil(full * LITE_STEPS[s.step] ** 2 / 16.7)) * 16.7; t += 32 * ms / 1000; s = pace(s, ms, t); if (s.step !== used.at(-1)) used.push(s.step); } return used; };
+
+test('on phones the guard finds the right size from frame times alone, and does not hunt', () => {
+  assert.deepEqual(phone(5, 60), [3, 2, 1, 0]); // a fast phone climbs to full size and stays
+  const slow = phone(300, 60); assert.equal(slow.at(-1), LITE_STEPS.length - 1); assert.deepEqual(slow, [...slow].sort((a, b) => a - b)); // a slow one only goes down
+  for (let full = 5; full < 400; full += 5) { const n = phone(full, 360).length; assert.ok(n <= 24, `${full} ms: ${n} changes in six minutes`); }
+});
+
+test('phones get a lighter copy of every heavy file, and desktops are untouched', () => {
+  const root = new URL('../assets/', import.meta.url), list = d => ['models', 'tex', 'data'].flatMap(k => readdirSync(new URL(`${d}${k}/`, root)).map(f => `${k}/${f}`));
+  const full = list('').filter(f => LIGHTER.test(f)).sort(), lite = list('lite/').sort(); assert.deepEqual(lite, full); assert.equal(LITE, false);
+  const size = (d, l) => l.reduce((n, f) => n + statSync(new URL(d + f, root)).size, 0); assert.ok(size('lite/', lite) < 0.4 * size('', full));
+});
+
+test('atoms too small to tell apart are thinned out, but never the ones you can see', () => {
+  assert.equal(share(4), 1); assert.ok(share(1) < 0.2); assert.ok(share(0) > 0);
 });
 
 test('the credits name every borrowed shape and picture, over https, and escape what they print', () => {

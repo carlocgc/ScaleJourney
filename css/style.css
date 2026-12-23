@@ -92,3 +92,25 @@ body.loading #controls, body.loading #hud, body.loading #panel { visibility: hid
   #panel { bottom: calc(5.2vh + 8.5 * var(--u)); } .fact { font-size: 1.1em; }
 }
 .nb { white-space: nowrap; } .size .nb { margin-right: .3em; }
+
+/* ---- phones and tablets ---- */
+.gestures, .turn { display: none; }
+.lite .keys { display: none; } .lite .gestures { display: block; margin-top: 1.6em; line-height: 1.7; } .lite .gestures b { font-weight: 500; color: var(--ink); }
+.lite { --edge: max(3.4vw, env(safe-area-inset-left), env(safe-area-inset-right)); --foot: max(1.6vh, env(safe-area-inset-bottom)); }
+.lite #controls { left: var(--edge); right: var(--edge); bottom: var(--foot); height: 44px; gap: 0; } .lite #controls button { padding: 0 .8em; height: 44px; min-width: 44px; }
+.lite .paused.idle #controls { opacity: 1; } /* nobody hovers on a phone, so the way out of a pause stays in sight */
+.lite #panel { left: var(--edge); bottom: calc(var(--foot) + 48px); } .lite #hud { right: var(--edge); bottom: calc(var(--foot) + 48px); } .lite #width { font-size: calc(1.55 * var(--u)); }
+.lite .tags { font-size: 1em; } .lite .figs { margin-top: .6em; padding-top: .55em; } .lite .fact { margin-top: .55em; } .lite .tags { margin-top: .5em; }
+.lite #loader { padding: 0 6vw; } .lite #loader h1 { text-wrap: balance; }
+@media (min-width: 700px) and (min-height: 700px) { .lite { --u: 15px; } }
+@media (orientation: portrait) and (max-width: 600px) {
+  .lite #hud { top: calc(max(1.6vh, env(safe-area-inset-top)) + 4px); bottom: auto; }
+  .lite #credits-open { position: fixed; top: max(.6vh, env(safe-area-inset-top)); left: calc(var(--edge) - .8em); } .lite #clock { display: none; } .lite #track { margin: 0 .4em 0 .8em; }
+  .lite #scrim { background: linear-gradient(to top, rgb(0 0 0 / var(--scrim-l, .5)), rgb(0 0 0 / calc(var(--scrim-l, .5) * .8)) 260px, transparent 440px), radial-gradient(90% 130px at 100% 0, rgb(0 0 0 / var(--scrim-r, .5)), transparent); }
+  .lite .turn { display: block; margin-top: 1em; font-size: 1.1em; }
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  .lite #hud { left: var(--edge); right: auto; top: max(8px, env(safe-area-inset-top)); bottom: auto; display: flex; gap: 1.4em; align-items: center; } .lite #hud .bar { margin: 0; flex-direction: row; align-items: center; gap: .6em; } .lite #power { min-width: 0; }
+  .lite #scrim { background: linear-gradient(to right, rgb(0 0 0 / max(.6, var(--scrim-l, .5))), rgb(0 0 0 / max(.5, calc(var(--scrim-l, .5) * .85))) 26%, transparent 48%), linear-gradient(to top, rgb(0 0 0 / .45), transparent 70px); }
+  .lite #panel { width: min(calc(23 * var(--u)), 38vw); } .lite .card h2 { font-size: calc(2.1 * var(--u)); } .lite .fact, .lite .cmp { font-size: 1.12em; } }
+@media (max-width: 350px) { .lite #width { font-size: calc(1.25 * var(--u)); } .lite #power { min-width: 0; } }

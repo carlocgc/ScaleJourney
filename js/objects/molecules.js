@@ -5,6 +5,7 @@ import { atomCloud, pack, occlude } from '../render/atoms.js';
 import { billboard, rng, columnTable, CLOUD } from './quantum.js';
 import { smooth } from '../engine.js';
 import * as A from '../astro.js';
+import { LITE, pick } from '../quality.js';
 
 const V = (...a) => new THREE.Vector3(...a), nm = 1e-9;
 const TEAL = 'vec3(.055,.42,.44)', BONE = 'vec3(.80,.70,.52)';
@@ -17,16 +18,19 @@ export async function build(ctx) {
   // ---- DNA and its spools. Element colours on the DNA, a quiet hue per histone.
   const dnaPal = `vec3 c=e<1.5?vec3(.13,.26,.40):e<2.5?vec3(.16,.30,.72):e<3.5?vec3(.78,.27,.20):vec3(.95,.55,.13); c=mix(c,vec3(.20,.42,.62),.18);`;
   const histPal = `if(g>3.5){ ${dnaPal} return c; } vec3 h=g<.5?vec3(.62,.44,.58):g<1.5?vec3(.42,.50,.66):g<2.5?vec3(.66,.56,.40):vec3(.40,.58,.52); return h*(e>2.5&&e<3.5?.86:1.);`;
-  const near = mats.map((m, i) => [new THREE.Vector3().setFromMatrixPosition(m).length(), i]).sort((a, b) => a[0] - b[0]).slice(0, 16).map(a => a[1]);
+  const near = mats.map((m, i) => [new THREE.Vector3().setFromMatrixPosition(m).length(), i]).sort((a, b) => a[0] - b[0]).slice(0, pick(16, 7)).map(a => a[1]);
   const atoms = new THREE.Group(), clouds = []; for (const i of near) { const G = new THREE.Group(); G.matrixAutoUpdate = false; G.matrix.copy(mats[i]); for (const [b, w] of [[link, 0], [nuc, 0]]) { const c = atomCloud(b, { palette: histPal, sss: 0.25 }); c.userData.at = new THREE.Vector3().setFromMatrixPosition(mats[i]); clouds.push(c); G.add(c); } atoms.add(G); }
   const HOME = () => [0, 0, 0];
   world.add('dna', atoms, { unit: nm, pos: HOME, min: 0.006, max: 60, radius: 120, update: s => { const k = smooth(-9.18, -8.78, s.L), f = 1 - smooth(-6.62, -6.35, s.L), b = s.pose.B[2]; for (const c of clouds) { c.userData.u.uA.value = k * f; c.renderOrder = -1000 - c.userData.at.dot(V(...b)); } } }); // nearest first, so they hide the rest before it is shaded
   // the rest of the chromatin as residue-sized beads, merged
-  const src = new Int16Array(cg), srcB = new Uint8Array(cg), nb = cg.byteLength / 8, out = new ArrayBuffer((mats.length - near.length) * nb * 8), oi = new Int16Array(out), ob = new Uint8Array(out), v = V(), Q = 0.04; let o = 0;
-  mats.forEach((m, i) => { if (near.includes(i)) return; for (let k = 0; k < nb; k++) { v.set(src[k * 4], src[k * 4 + 1], src[k * 4 + 2]).multiplyScalar(0.001).applyMatrix4(m); oi[o * 4] = v.x / Q; oi[o * 4 + 1] = v.y / Q; oi[o * 4 + 2] = v.z / Q; ob[o * 8 + 6] = srcB[k * 8 + 6]; ob[o * 8 + 7] = 7 | srcB[k * 8 + 7] & 248; o++; } });
+  const src = new Int16Array(cg), srcB = new Uint8Array(cg), nb = cg.byteLength / 8, far = i => Math.hypot(chrom.units[i][9], chrom.units[i][10], chrom.units[i][11]), step = pick(1, 2), size = pick(1.75, 2.3), out = new ArrayBuffer((mats.length - near.length) * Math.ceil(nb / step) * 8), oi = new Int16Array(out), ob = new Uint8Array(out), v = V(), Q = 0.04; let o = 0;
+  const order = mats.map((m, i) => i); if (LITE) order.sort((a, b) => far(a) - far(b));
+  order.forEach(i => { const m = mats[i]; if (near.includes(i)) return; for (let k = 0; k < nb; k += step) { v.set(src[k * 4], src[k * 4 + 1], src[k * 4 + 2]).multiplyScalar(0.001).applyMatrix4(m); oi[o * 4] = v.x / Q; oi[o * 4 + 1] = v.y / Q; oi[o * 4 + 2] = v.z / Q; ob[o * 8 + 6] = srcB[k * 8 + 6]; ob[o * 8 + 7] = 7 | srcB[k * 8 + 7] & 248; o++; } });
   const beadPal = `if(g>3.5) return mix(vec3(.15,.30,.48),vec3(.52,.30,.20),step(.72,fract(l.x*3.1+l.y*1.7))); return g<.5?vec3(.62,.44,.58):g<1.5?vec3(.42,.50,.66):g<2.5?vec3(.66,.56,.40):vec3(.40,.58,.52);`;
-  const beads = atomCloud(out, { scale: Q, palette: beadPal, radius: 1.75, sss: 0.25 }); // 0.35 nm beads
-  world.add('dna', beads, { unit: nm, pos: HOME, min: 0.0004, max: 60, radius: 500, update: s => { beads.userData.u.uA.value = smooth(-9.1, -8.6, s.L); } });
+  const shells = pick(1, 8), rest = order.filter(i => !near.includes(i)), per = Math.ceil(rest.length / shells); // 0.35 nm beads, on phones in shells so that distant ones can wait
+  for (let k = 0; k < shells; k++) { const from = k * per, unit = Math.ceil(nb / step) * 8, inner = far(rest[from]);
+    const beads = atomCloud(shells > 1 ? out.slice(from * unit, (from + per) * unit) : out, { scale: Q, palette: beadPal, radius: size, sss: 0.25 });
+    world.add('dna', beads, { unit: nm, pos: HOME, min: 0.0004, max: 60, radius: 500, update: s => { const a = smooth(-9.1, -8.6, s.L) * (LITE ? smooth(9, 4.5, inner * nm / s.W) : 1); beads.userData.u.uA.value = a; beads.visible = a > 0.02; } }); } // they grow in, so none of them pops
   const nearBeads = atomCloud((() => { const b = new ArrayBuffer(near.length * nb * 8), i2 = new Int16Array(b), b2 = new Uint8Array(b); let q = 0; for (const i of near) for (let k = 0; k < nb; k++) { v.set(src[k * 4], src[k * 4 + 1], src[k * 4 + 2]).multiplyScalar(0.001).applyMatrix4(mats[i]); i2[q * 4] = v.x / Q; i2[q * 4 + 1] = v.y / Q; i2[q * 4 + 2] = v.z / Q; b2[q * 8 + 6] = srcB[k * 8 + 6]; b2[q * 8 + 7] = 7 | srcB[k * 8 + 7] & 248; q++; } return b; })(), { scale: Q, palette: beadPal, radius: 1.75, sss: 0.25 });
   world.add('dna', nearBeads, { unit: nm, pos: HOME, min: 0.0004, max: 0.03, radius: 120, update: s => { nearBeads.userData.u.uA.value = smooth(-6.72, -6.42, s.L); } });
 
