@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.gz binary
+*.bin binary
+*.webp binary
+*.jpg binary
+*.woff2 binary
+vendor/** linguist-vendored

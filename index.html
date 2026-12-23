@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Scale of Everything</title>
+<meta name="description" content="One continuous zoom from a quark to the observable universe, at true scale.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='none' stroke='%23e9d9b4' stroke-width='1.5'/><circle cx='16' cy='16' r='7' fill='none' stroke='%23e9d9b4' stroke-width='1.5'/><circle cx='16' cy='16' r='1.8' fill='%23e9d9b4'/></svg>">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body class="loading">
+<canvas id="view" aria-label="Three-dimensional view of the current scale"></canvas>
+<div id="scrim"></div>
+<canvas id="overlay" aria-hidden="true"></canvas>
+
+<section id="panel" aria-live="off">
+  <div class="card" data-slot="0"></div>
+  <div class="card" data-slot="1"></div>
+</section>
+
+<div id="hud">
+  <div class="now"><span id="width"></span><span id="power"></span></div>
+  <div class="bar"><i id="barline"></i><span id="barlabel"></span></div>
+</div>
+
+<nav id="controls" aria-label="Playback">
+  <button id="prev" aria-label="Previous object"><svg viewBox="0 0 24 24"><path d="M15 5 8 12l7 7"/></svg></button>
+  <button id="play" aria-label="Pause"><svg viewBox="0 0 24 24"><path class="pause" d="M9 5v14M15 5v14"/><path class="go" d="M8 5l11 7-11 7z"/></svg></button>
+  <button id="next" aria-label="Next object"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
+  <div id="track" role="slider" tabindex="0" aria-label="Film position" aria-valuemin="0">
+    <svg id="ticks" preserveAspectRatio="none" aria-hidden="true"></svg>
+    <i id="fill"></i><i id="head"></i><span id="tip"></span>
+  </div>
+  <span id="clock"></span>
+  <button id="credits-open" aria-haspopup="dialog">Sources</button>
+</nav>
+
+<div id="loader" role="status">
+  <h1>The Scale of Everything</h1>
+  <p>From a quark to the observable universe, at true scale</p>
+  <div class="load"><i id="loadbar"></i></div>
+  <p class="keys"><kbd>Space</kbd> pause <kbd>←</kbd><kbd>→</kbd> objects <kbd>Scroll</kbd> scrub <kbd>Drag</kbd> look around</p>
+</div>
+<dialog id="credits" aria-label="Sources and credits"><div class="scroll"></div><form method="dialog"><button>Close</button></form></dialog>
+<div id="fatal" role="alert" hidden></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
