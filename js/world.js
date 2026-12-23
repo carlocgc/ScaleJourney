@@ -1,9 +1,10 @@
 // Puts actors on stage: each frame, only what is near the current scale is placed and drawn.
 import * as THREE from '../vendor/three.module.js';
+import { LITE, pick, asset, lift } from './quality.js';
 
 export class World {
   constructor(journey, pipe) {
-    this.J = journey; this.pipe = pipe; this.actors = []; this.maxAniso = pipe.renderer.capabilities.getMaxAnisotropy();
+    this.J = journey; this.pipe = pipe; this.actors = []; this.maxAniso = Math.min(pipe.renderer.capabilities.getMaxAnisotropy(), pick(16, 4));
     this.loader = new THREE.TextureLoader(); this.pending = []; this.done = 0; this.onProgress = () => {};
   }
   track(p) { this.pending.push(p); p.then(() => this.onProgress(++this.done / this.pending.length)); return p; }
@@ -13,11 +14,11 @@ export class World {
     t.minFilter = mip ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter; if (aniso) t.anisotropy = this.maxAniso;
     if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
     this.track(new THREE.ImageBitmapLoader().setOptions({ imageOrientation: flipY ? 'flipY' : 'none', premultiplyAlpha: 'none', colorSpaceConversion: 'none' })
-      .loadAsync(new URL(`../assets/${url}`, import.meta.url).href).then(b => { t.image = b; t.flipY = false; t.needsUpdate = true; }));
+      .loadAsync(asset(url)).then(b => { t.image = b; t.flipY = false; t.needsUpdate = true; if (LITE) t.onUpdate = () => { b.close(); t.onUpdate = null; }; }));
     return t;
   }
-  bin(url) { return this.track(fetch(new URL(`../assets/${url}`, import.meta.url)).then(r => { if (!r.ok) throw new Error(`${url}: ${r.status}`); return url.endsWith('.gz') ? new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer() : r.arrayBuffer(); })); }
-  json(url) { return this.track(fetch(new URL(`../assets/${url}`, import.meta.url)).then(r => { if (!r.ok) throw new Error(`${url}: ${r.status}`); return r.json(); })); }
+  bin(url) { return this.track(fetch(asset(url)).then(r => { if (!r.ok) throw new Error(`${url}: ${r.status}`); return url.endsWith('.gz') ? new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer() : r.arrayBuffer(); })); }
+  json(url) { return this.track(fetch(asset(url)).then(r => { if (!r.ok) throw new Error(`${url}: ${r.status}`); return r.json(); })); }
 
   /**
    * id: data entry supplying size and position (override with `size`, `pos(L)`).
@@ -43,4 +44,4 @@ export class World {
     }
   }
 }
-const U_ASPECT = () => innerWidth / innerHeight;
+const U_ASPECT = () => innerWidth / (innerHeight + 2 * lift(innerWidth, innerHeight));

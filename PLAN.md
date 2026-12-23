@@ -72,3 +72,18 @@ Cosmic: **Milky Way**, Andromeda, Local Group, Virgo, Bootes Void (added), Lania
 - `.nojekyll` stops Pages from processing the files. All paths are relative, so the site works in a sub-folder.
 - Code is MIT. Assets keep their own licences: `assets/LICENSES.md`, made by `node tools/credits.mjs`. A test fails if it is out of date.
 - Only the 2016 and 2017 EOX satellite layers are CC BY. Later years are non-commercial, so do not swap them in.
+
+## Phone and tablet build
+Why: the full film peaks at 1.5 GB of GPU memory and 300 MB of page memory, and draws up to 8.6 million triangles a frame. Phones close the tab.
+How: the same page and code. `js/quality.js` decides once at start; `pick(full, lite)` sits beside each value that differs, so the desktop values stay as they were. `?quality=lite` or `?quality=full` overrides the choice.
+- [x] 1. `tools/prep/lite_models.py`, `lite_data.py` make `assets/lite/`: maps at half size or less, models at about a fifth of the triangles (rocket and ant snapped to a grid, bee thinned by whole hairs), one survey galaxy in three
+- [x] 2. `js/quality.js`: `LITE`, `pick()`, `asset()`. Test: every lite file has a full twin
+- [x] 3. Renderer: smaller shadow map, bakes and targets, fewer samples and steps, bitmaps freed after upload
+- [x] 4. No reliance on what phones lack: float texture filtering, 32-bit float targets, GPU timers
+- [x] 5. Governor for phones: works from frame times, may go up as well as down, aims for 30 to 60 fps
+- [x] 6. Touch: tap to pause, swipe to travel, pinch to zoom, screen kept awake, reload in place if the GPU context is lost
+- [x] 7. Type and layout for portrait and landscape phones
+- Target: under 350 MB of GPU memory, under 25 MB to download, under 1.5 million triangles, desktop stills unchanged
+- Measured, in Chromium's phone emulation: 378 MB at the starting size (a little over target), 29 MB to download (from 69), at most 2.2 million triangles and 0.7 million on average (from 8.6 and 2.0). Desktop stills differ from the published ones by no more than two runs of the same version do.
+- What is left over target: maps (173 MB), geometry (85 MB) and render targets (120 MB); the largest downloads are the cosmic web map, the bee and the Eiffel Tower. Next to try if real phones struggle: Earth's map at 2048 pixels wide, and compressed textures
+- Not done: a run on a real iPhone or Android phone

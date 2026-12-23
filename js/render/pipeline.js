@@ -1,12 +1,13 @@
 import * as THREE from '../../vendor/three.module.js';
 import { COMMON, VERT_SCREEN } from './glsl.js';
 import { HFOV, CAM_DIST } from '../engine.js';
+import { LITE, pick } from '../quality.js';
 
 const HF = { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false, depthBuffer: false };
 const BLOOM_MIPS = 7;
 
 /** Uniforms every shader shares, by reference. */
-export const caps = { early: false }; // early depth rejection for the atoms
+export const caps = { early: false, msaa: true }; // early depth rejection for the atoms; whether edges can be smoothed by multisampling
 export const U = {
   uTime: { value: 0 }, uFilm: { value: 0 }, uL: { value: 0 }, uW: { value: 1 }, uPx: { value: 1 / 1920 }, uPxr: { value: 1 }, uAspect: { value: 16 / 9 },
   uRes: { value: new THREE.Vector2(1920, 1080) }, uCam: { value: new THREE.Vector3() },
@@ -18,6 +19,7 @@ export const U = {
 
 /** ShaderMaterial with the common code and shared uniforms in place. */
 export function material({ vert, frag, uniforms = {}, lib = '', cast, ...rest }) {
+  if (rest.alphaToCoverage && !caps.msaa) frag = frag.replace(/}\s*$/, 'if(gl_FragColor.a<ign(gl_FragCoord.xy)*.98+.01) discard; }');
   const all = { ...U, ...uniforms }; // `cast` true or a fragment shader: the same geometry can throw a shadow
   const m = new THREE.ShaderMaterial({ vertexShader: COMMON + lib + vert, fragmentShader: '#define FRAG\n' + COMMON + lib + frag, uniforms: all, ...rest });
   if (cast) m.userData.shadow = new THREE.ShaderMaterial({ vertexShader: '#define SHADOW\n' + COMMON + lib + vert, fragmentShader: '#define SHADOW\n#define FRAG\n' + COMMON + (cast === true ? 'void main(){ gl_FragColor=vec4(1); }' : lib + cast), uniforms: all, side: THREE.DoubleSide, defines: rest.defines ?? {} });
@@ -28,7 +30,7 @@ export const SHADOW_DEPTH = 11.9; // how far the shadow camera sees
 const SH = 1.0; // the shadow map covers this many view widths either side of the subject
 class Shadow {
   constructor() {
-    const N = 3072; this.rt = new THREE.WebGLRenderTarget(N, N, { depthTexture: new THREE.DepthTexture(N, N, THREE.UnsignedIntType), minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+    const N = pick(3072, 1280); this.rt = new THREE.WebGLRenderTarget(N, N, { depthTexture: new THREE.DepthTexture(N, N, THREE.UnsignedIntType), minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
     this.cam = new THREE.OrthographicCamera(-SH, SH, SH, -SH, 0.1, 0.1 + SHADOW_DEPTH); U.uShadow.value = this.rt.depthTexture; this.black = new THREE.Vector3();
   }
   render(r, scene) {
@@ -70,7 +72,8 @@ export class Pipeline {
     this.pre = [];                                     // passes to draw before the frame (the black holes' sky)
     this.shadow = new Shadow();
     this.look = { exposure: 1, bloom: 0.06, contrast: 1.12, sat: 1.12, dof: 0, focus: CAM_DIST, vignette: 0.35, tint: new THREE.Vector3(1, 1, 1), lift: 0 };
-    this.scale = 1;
+    this.scale = 1; this.show = 1; this.words = null; // show: how much of the height is on screen, from the bottom. words: where text sits, if not in the usual corners
+    const gl = r.getContext(); this.samples = LITE ? Math.max(0, ...[...gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES) ?? []].filter(n => n <= 4)) : 4; caps.msaa = this.samples > 1;
     this.makePasses();
     this.makeNoise();
   }
@@ -81,13 +84,14 @@ export class Pipeline {
     for (const t of this.targets ?? []) t.dispose();
     const T = (x, y, o = {}) => new THREE.WebGLRenderTarget(Math.max(1, x | 0), Math.max(1, y | 0), { ...HF, ...o });
     const depth = new THREE.DepthTexture(this.w, this.h, THREE.UnsignedIntType);
-    this.main = T(this.w, this.h, { depthBuffer: true, samples: 4, depthTexture: depth });
+    this.main = T(this.w, this.h, { depthBuffer: true, samples: this.samples, depthTexture: depth });
     this.hdrA = T(this.w, this.h); this.hdrB = T(this.w, this.h); this.hdrC = T(this.w, this.h);
-    this.volHalf = T(this.w / 2, this.h / 2); this.volFull = T(this.w, this.h); // soft gas at half size; photographs at full
+    this.volHalf = T(this.w / pick(2, 3), this.h / pick(2, 3)); this.volFull = T(this.w * pick(1, 0.7), this.h * pick(1, 0.7)); // soft gas at half size; photographs at full. Less on phones
     this.dofA = T(this.w / 2, this.h / 2); this.dofB = T(this.w / 2, this.h / 2);
     this.mips = Array.from({ length: BLOOM_MIPS }, (_, i) => T(this.w >> (i + 1), this.h >> (i + 1)));
     this.ups = Array.from({ length: BLOOM_MIPS - 1 }, (_, i) => T(this.w >> (i + 1), this.h >> (i + 1)));
     this.targets = [this.main, this.hdrA, this.hdrB, this.hdrC, this.volHalf, this.volFull, this.dofA, this.dofB, ...this.mips, ...this.ups];
+    if (this.show < 1) for (const t of this.targets) { t.scissorTest = true; t.scissor.set(0, 0, t.width, Math.min(t.height, Math.ceil(t.height * (this.show + 0.04)))); }
     U.uDepth.value = depth; U.uRes.value.set(this.w, this.h); U.uPx.value = 1 / this.w; U.uPxr.value = this.w / 1920; U.uAspect.value = this.w / this.h;
     this.camera.aspect = this.w / this.h;
     this.camera.fov = 2 * Math.atan(Math.tan(HFOV / 2) / this.camera.aspect) * 180 / Math.PI; // the width is always 1
@@ -117,7 +121,7 @@ export class Pipeline {
       void main(){ float z=linZ(vUv); float c=uDof*(z-uFocus)/z; gl_FragColor=vec4(min(texture2D(tA,vUv).rgb,vec3(80.)),clamp(c,-.024,.024)); }`, { tA: { value: null }, uDof: { value: 0 }, uFocus: { value: CAM_DIST } });
     this.gather = new Pass(`uniform sampler2D tA; varying vec2 vUv;
       void main(){ vec4 c0=texture2D(tA,vUv); vec3 s=c0.rgb; float w=1.,j=ign(gl_FragCoord.xy)*6.283; float cc=c0.a,ac=abs(c0.a);
-        const float N=56.; float R=.024; float ca=0.;
+        const float N=${pick(56, 18)}.; float R=.024; float ca=0.;
         for(float i=0.;i<N;i++){ float r=sqrt((i+.5)/N)*R,a=i*2.39996+j; vec4 t=texture2D(tA,vUv+vec2(cos(a),sin(a)*uAspect)*r);
           float sc=abs(t.a); if(t.a>cc) sc=min(sc,ac*1.6);            // things behind never bleed over what is in focus
           float m=smoothstep(r-.0012,r+.0012,sc); s+=mix(s/w,t.rgb,m); w+=1.; ca=max(ca,t.a<0.?m*sc:0.); }
@@ -142,7 +146,7 @@ export class Pipeline {
 
   /** Tiling 3D noise, baked on the GPU once at start. */
   makeNoise() {
-    const N = 128, rt = new THREE.WebGL3DRenderTarget(N, N, N, { format: THREE.RGBAFormat, type: THREE.HalfFloatType, depthBuffer: false });
+    const N = pick(128, 96), rt = new THREE.WebGL3DRenderTarget(N, N, N, { format: THREE.RGBAFormat, type: THREE.HalfFloatType, depthBuffer: false });
     Object.assign(rt.texture, { wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, wrapR: THREE.RepeatWrapping, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false });
     const p = new Pass(`uniform float uZ; varying vec2 vUv;
       vec3 hh(vec3 p,float n,float s){ return hash33(mod(p,n)+s); }
@@ -159,7 +163,7 @@ export class Pipeline {
     r.setRenderTarget(null);
     const gl = r.getContext(); // three only builds mipmaps for whole-target renders, so do it once by hand
     gl.bindTexture(gl.TEXTURE_3D, r.properties.get(rt.texture).__webglTexture); gl.generateMipmap(gl.TEXTURE_3D);
-    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAX_LEVEL, 7); gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAX_LEVEL, Math.floor(Math.log2(N))); gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.bindTexture(gl.TEXTURE_3D, null); r.state.reset();
     U.uNoise.value = rt.texture;
   }
@@ -178,7 +182,7 @@ export class Pipeline {
     r.render(back, cam); r.render(main, cam);
     const any = s => s.children.some(o => o.visible);
     const layers = []; r.setClearColor(0x000000, 0); // soft gas at half size, then photographs at full size in front of it
-    for (const [scene, rt, soft] of [[vol, this.volHalf, 2.2], [volSharp, this.volFull, 0.8]]) if (any(scene)) { r.setRenderTarget(rt); r.clear(true, false, false); r.render(scene, cam); layers.push([rt, soft]); }
+    for (const [scene, rt, soft] of [[vol, this.volHalf, pick(2.2, 2.8)], [volSharp, this.volFull, pick(0.8, 1)]]) if (any(scene)) { r.setRenderTarget(rt); r.clear(true, false, false); r.render(scene, cam); layers.push([rt, soft]); }
     let lit = this.main; // depth of field first: gas and glow have no depth of their own to blur by
     if (k.dof > 1e-4) {
       this.coc.u.tA.value = lit.texture; this.coc.u.uDof.value = k.dof; this.coc.u.uFocus.value = k.focus; this.coc.draw(r, this.dofA);
@@ -199,8 +203,9 @@ export class Pipeline {
   }
   /** How bright the picture is behind the two blocks of text, 0 to 1. Read back without stalling, so a few frames late. */
   glare(now) {
-    const g = this.probe ??= { pass: new Pass(`uniform sampler2D tA; uniform float uExp; varying vec2 vUv; void main(){ vec4 b=vUv.x<.5?vec4(.02,.06,.25,.44):vec4(.76,.05,.97,.17); float s=0.; for(int j=0;j<5;j++)for(int i=0;i<5;i++){ vec3 c=max(texture2D(tA,mix(b.xy,b.zw,(vec2(i,j)+.5)/5.)).rgb,0.)*uExp; float l=dot(c,vec3(.25,.6,.15)); s+=l/(l+.55); } gl_FragColor=vec4(s/25.); }`, { tA: { value: null }, uExp: { value: 1 } }), rt: new THREE.WebGLRenderTarget(2, 1, { depthBuffer: false }), px: new Uint8Array(8), out: [0, 0], busy: false };
+    const g = this.probe ??= { pass: new Pass(`uniform sampler2D tA; uniform float uExp; uniform vec4 uBL,uBR; varying vec2 vUv; void main(){ vec4 b=vUv.x<.5?uBL:uBR; float s=0.; for(int j=0;j<5;j++)for(int i=0;i<5;i++){ vec3 c=max(texture2D(tA,mix(b.xy,b.zw,(vec2(i,j)+.5)/5.)).rgb,0.)*uExp; float l=dot(c,vec3(.25,.6,.15)); s+=l/(l+.55); } gl_FragColor=vec4(s/25.); }`, { tA: { value: null }, uExp: { value: 1 }, uBL: { value: new THREE.Vector4() }, uBR: { value: new THREE.Vector4() } }), rt: new THREE.WebGLRenderTarget(2, 1, { depthBuffer: false }), px: new Uint8Array(8), out: [0, 0], busy: false };
     if (g.busy) return g.out;
+    const [bl, br] = this.words ?? [[0.02, 0.06, 0.25, 0.44], [0.76, 0.05, 0.97, 0.17]]; g.pass.u.uBL.value.set(...bl); g.pass.u.uBR.value.set(...br);
     g.pass.u.tA.value = this.mips[3].texture; g.pass.u.uExp.value = this.look.exposure; g.pass.draw(this.renderer, g.rt); this.renderer.setRenderTarget(null);
     const take = () => { g.out = [g.px[0] / 255, g.px[4] / 255]; g.busy = false; };
     if (now) { this.renderer.readRenderTargetPixels(g.rt, 0, 0, 2, 1, g.px); take(); } else { g.busy = true; this.renderer.readRenderTargetPixelsAsync(g.rt, 0, 0, 2, 1, g.px).then(take, take); }

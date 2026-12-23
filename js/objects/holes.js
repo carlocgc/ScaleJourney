@@ -5,6 +5,7 @@ import { VERT_SCREEN } from '../render/glsl.js';
 import { RAY, B } from './back.js';
 import { sizeRing } from './quantum.js';
 import { CAM_DIST, smooth } from '../engine.js';
+import { pick } from '../quality.js';
 
 const V = (...a) => new THREE.Vector3(...a), WIDE = 2.1;
 
@@ -13,7 +14,7 @@ export async function build(ctx) {
   // The sky the hole will bend: the same stars, seen through a lens twice as wide
   const cam = pipe.camera.clone(), save = new THREE.Matrix3(); let rt;
   pipe.pre.push(r => {
-    if (!want) return; const w = Math.min(4096, pipe.w * 2), h = Math.round(w * pipe.h / pipe.w); if (!rt || rt.width !== w || rt.height !== h) { rt?.dispose(); rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false }); sky.value = rt.texture; }
+    if (!want) return; const w = Math.min(4096, Math.round(pipe.w * pick(2, 1.2))), h = Math.round(w * pipe.h / pipe.w); if (!rt || rt.width !== w || rt.height !== h) { rt?.dispose(); rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false }); sky.value = rt.texture; }
     save.copy(B.uBasis.value); const e = B.uBasis.value.elements; for (let i = 0; i < 6; i++) e[i] *= WIDE; const px = U.uPx.value; U.uPx.value = 1 / w;
     cam.copy(pipe.camera); cam.fov = 2 * Math.atan(Math.tan(pipe.camera.fov * Math.PI / 360) * WIDE) * 180 / Math.PI; cam.updateProjectionMatrix(); cam.updateMatrixWorld();
     r.setRenderTarget(rt); r.setClearColor(0, 1); r.clear(true, false, false); const on = quads.filter(q => q.visible); on.forEach(q => { q.visible = false; }); r.render(pipe.scenes.back, cam); on.forEach(q => { q.visible = true; }); B.uBasis.value.copy(save); U.uPx.value = px; want = null;
@@ -28,8 +29,8 @@ export async function build(ctx) {
       float gas(vec3 k,float ph){ float r=length(k.xy),a=-ph*.55*pow(max(r,1.4),-1.5)*6.283; float c=cos(a),s=sin(a); k.xy=mat2(c,s,-s,c)*k.xy; vec4 t=tn(vec3(k.xy*.115,k.z*.16+ph*.01)),t2=tn(vec3(k.xy*.33,k.z*.4+.5)); return smoothstep(.30,.78,t.r*.62+t2.b*.38); }
       void main(){ vec3 rd=ray(vUv),o=(uCam-uC)/uRs; float tc=-dot(o,rd); vec3 cp=o+rd*tc; float b=length(cp); const float R=17.; if(b>R) discard; // units of the horizon's radius
         float th=sqrt(R*R-b*b); vec3 p=o+rd*max(tc-th,0.),v=rd; float h2=dot(cross(p,v),cross(p,v)),j=ignT(gl_FragCoord.xy),T=1.; vec3 acc=vec3(0); bool in_=false; float tt=uTime*.32,f1=fract(tt/9.),f2=fract(tt/9.+.5);
-        for(int i=0;i<170;i++){ float r2=dot(p,p),r=sqrt(r2); if(r<1.01){ in_=true; break; } if(r>R+.2&&dot(p,v)>0.) break;
-          float dt=clamp((r-.96)*.125,.018,r>7.5?1.6:.42); if(i==0) dt*=j; v-=.75*h2*p/(r2*r2*r)*dt; p+=v*dt; r2=dot(p,p); r=sqrt(r2); v-=.75*h2*p/(r2*r2*r)*dt; // photon orbit in the Schwarzschild metric
+        for(int i=0;i<${pick(170, 92)};i++){ float r2=dot(p,p),r=sqrt(r2); if(r<1.01){ in_=true; break; } if(r>R+.2&&dot(p,v)>0.) break;
+          float dt=clamp((r-.96)*${pick('.125', '.23')},${pick('.018', '.032')},r>7.5?${pick('1.6', '2.8')}:${pick('.42', '.72')}); if(i==0) dt*=j; v-=.75*h2*p/(r2*r2*r)*dt; p+=v*dt; r2=dot(p,p); r=sqrt(r2); v-=.75*h2*p/(r2*r2*r)*dt; // photon orbit in the Schwarzschild metric
           float z=dot(p,uAx); vec3 k=vec3(dot(p,uE1),dot(p,uE2),z); float ro=length(k.xy);
           if(r<8.&&r>1.05){ float H=.26*ro+.08; float dz=exp(-.5*z*z/(H*H)); if(dz>.01){ float g=mix(gas(k,f1*9.),gas(k,f2*9.),abs(f1*2.-1.)); float den=dz*smoothstep(1.25,2.3,ro)*exp(-max(ro-2.5,0.)*${(1 / size).toFixed(3)})*smoothstep(6.6,3.4,ro)*(.10+1.35*g*g);
               vec3 bv=normalize(cross(uAx,p))*min(sqrt(.5/max(r-1.,.7)),.72); float be=dot(bv,bv),D=sqrt(1.-be)/(1.+dot(bv,v)/length(v)),gr=D*sqrt(max(1.-1./r,.02)); float I=den*pow(gr,3.4);

@@ -7,6 +7,9 @@ import { loadMesh, surface } from '../render/mesh.js';
 import { rng } from './quantum.js';
 import { stage, DEPTH } from '../shots.js';
 import { smooth } from '../engine.js';
+import { LITE, pick } from '../quality.js';
+
+const BK = pick(2048, 1024), S1 = pick(3072, 1536), S2 = pick(2048, 1024); // baked maps: skin, near tissue, far tissue
 
 const h = Math.SQRT1_2, V = (...a) => new THREE.Vector3(...a);
 export const FACING = new THREE.Matrix4().set(0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1); // the person looks west, at the pyramid
@@ -26,7 +29,7 @@ void main(){ vec2 u=vUv,w=u+(tn(vec3(u*2.,.3)).rb-.5)*.05+(tn(vec3(u*6.,.6)).rb-
 export const SKIN = /* glsl */`uniform sampler2D tSkin;
 vec2 swarp(vec2 q){ return q/6.+(tn(vec3(q*.031,.4)).rb-.5)*.35; }
 float skinH(vec2 q,float l){ return textureLod(tSkin,swarp(q),l).r*.060; }          // mm
-vec3 skinN(vec2 q,float fp,out vec4 t){ vec2 u=swarp(q); float l=max(log2(fp/(6./2048.)),0.),e=exp2(l)/2048.; t=textureLod(tSkin,u,l); float k=.060/(e*6.);
+vec3 skinN(vec2 q,float fp,out vec4 t){ vec2 u=swarp(q); float l=max(log2(fp/(6./${BK}.)),0.),e=exp2(l)/${BK}.; t=textureLod(tSkin,u,l); float k=.060/(e*6.);
   return vec3((t.r-textureLod(tSkin,u+vec2(e,0),l).r)*k,1.,(t.r-textureLod(tSkin,u+vec2(0,e),l).r)*k); }
 vec3 skinTone(vec3 l,vec4 t){ float m=tn(l*.05).r,r=tn(l*.017+.3).b; vec3 c=mix(vec3(.345,.225,.155),vec3(.455,.310,.220),smoothstep(.3,.7,m)); c=mix(c,vec3(.42,.215,.155),smoothstep(.45,.75,r)*.40); return c*(.84+.20*t.g); }`;
 
@@ -86,7 +89,7 @@ const T1 = [-4, 0, 64], T2 = [0, -100, 512];
 
 export async function build(ctx) {
   const { world, pipe } = ctx, r = pipe.renderer, R = rng(7);
-  const tSkin = bake(r, 2048, 2048, SKIN_BAKE, { type: THREE.HalfFloatType, tiles: 2 });
+  const tSkin = bake(r, BK, BK, SKIN_BAKE, { type: THREE.HalfFloatType, tiles: 2 });
   world.skinTex = tSkin; const cut = { value: 1 }, uH0 = { value: 0.03 }, HOME = () => [0, 0, 0], D = DEPTH * 1e6;
 
   // ---- the hand, and the finer skin around the notch, laid on the same surface
@@ -98,17 +101,17 @@ export async function build(ctx) {
   const onHand = (x, z) => { let best = null; for (const [a, b, c] of near) { const d = (P[b + 2] - P[c + 2]) * (P[a] - P[c]) + (P[c] - P[b]) * (P[a + 2] - P[c + 2]); if (!d) continue; const u = ((P[b + 2] - P[c + 2]) * (x - P[c]) + (P[c] - P[b]) * (z - P[c + 2])) / d, w = ((P[c + 2] - P[a + 2]) * (x - P[c]) + (P[a] - P[c]) * (z - P[c + 2])) / d, q = 1 - u - w; if (u < -1e-4 || w < -1e-4 || q < -1e-4) continue; const y = u * P[a + 1] + w * P[b + 1] + q * P[c + 1]; if (!best || y > best[0]) best = [y, u * N[a] + w * N[b] + q * N[c], u * N[a + 1] + w * N[b + 1] + q * N[c + 1], u * N[a + 2] + w * N[b + 2] + q * N[c + 2]]; } return best; };
   ctx.onHand = onHand; const y0 = onHand(0, 0)[0] - D / 1000; // small mismatch between vertex and triangle
   // The furrow height above our cell, read back once, so the cell stays exactly as deep as we say
-  const one = new THREE.WebGLRenderTarget(1, 1, { type: THREE.FloatType }), pr = new Pass(SKIN + 'void main(){ gl_FragColor=vec4(skinH(vec2(0.),1.),0.,0.,1.); }', { tSkin: { value: tSkin } }), got = new Float32Array(4); pr.draw(r, one); r.readRenderTargetPixels(one, 0, 0, 1, 1, got); r.setRenderTarget(null); one.dispose(); uH0.value = got[0];
+  const one = new THREE.WebGLRenderTarget(1, 1, { type: pick(THREE.FloatType, THREE.UnsignedByteType) }), pr = new Pass(SKIN + pick('void main(){ gl_FragColor=vec4(skinH(vec2(0.),1.),0.,0.,1.); }', 'void main(){ float h=skinH(vec2(0.),1.)*8.*255.; gl_FragColor=vec4(floor(h)/255.,fract(h),0.,1.); }'), { tSkin: { value: tSkin } }), got = LITE ? new Uint8Array(4) : new Float32Array(4); pr.draw(r, one); r.readRenderTargetPixels(one, 0, 0, 1, 1, got); r.setRenderTarget(null); one.dispose(); uH0.value = LITE ? (got[0] + got[1] / 255) / 255 / 8 : got[0]; // in two bytes, as not every phone can draw to 32-bit floats
   const gx = (onHand(0.15, 0)[0] - onHand(-0.15, 0)[0]) / 0.3, gz = (onHand(0, 0.15)[0] - onHand(0, -0.15)[0]) / 0.3, uTilt = { value: new THREE.Vector2(gx, gz) };
   const section = ([x, y, s], N, what) => bake(r, N, N, SKIN + TISSUE + `void main(){ vec2 p=vec2(${x.toFixed(1)},${y.toFixed(1)})+(vUv-.5)*${s.toFixed(1)}; vec3 c; float hh,w; tissue(p,${(s / N * 0.8).toFixed(4)},c,hh,w); gl_FragColor=${what ? 'vec4(hh,0.,0.,1.)' : 'vec4(sqrt(sat(c)),w)'}; }`, { uniforms: { tSkin: { value: tSkin }, uH0, uTilt }, wrap: THREE.ClampToEdgeWrapping, ...(what ? { type: THREE.HalfFloatType, format: THREE.RedFormat } : {}), tiles: 6 });
-  const tex = { tC1: { value: section(T1, 3072, 0) }, tH1: { value: section(T1, 3072, 1) }, tC2: { value: section(T2, 2048, 0) }, tH2: { value: section(T2, 2048, 1) }, tSkin: { value: tSkin } };
-  const RM = 9.6, SEG = 360, r0 = 0.0015, K = Math.exp(2 * Math.PI / SEG), rings = Math.ceil(Math.log(RM / r0) / Math.log(K)), pp = [], pn = [], pi = [];
+  const tex = { tC1: { value: section(T1, S1, 0) }, tH1: { value: section(T1, S1, 1) }, tC2: { value: section(T2, S2, 0) }, tH2: { value: section(T2, S2, 1) }, tSkin: { value: tSkin } };
+  const RM = 9.6, SEG = pick(360, 200), r0 = 0.0015, K = Math.exp(2 * Math.PI / SEG), rings = Math.ceil(Math.log(RM / r0) / Math.log(K)), pp = [], pn = [], pi = [];
   for (let i = 0; i <= rings; i++) for (let s = 0; s < SEG; s++) { const rr = i ? r0 * K ** (i - 1) * 1 : 0, a = s / SEG * Math.PI * 2, x = Math.cos(a) * Math.min(rr, RM), z = Math.sin(a) * Math.min(rr, RM), o = onHand(x, z) ?? [D / 1000 + y0, 0, 1, 0]; pp.push(x, o[0] - y0, z); pn.push(o[1], o[2], o[3]); if (i < rings) { const a0 = i * SEG + s, a1 = i * SEG + (s + 1) % SEG; pi.push(a0, a1, a0 + SEG, a1, a1 + SEG, a0 + SEG); } }
   const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.Float32BufferAttribute(pp, 3)); pg.setAttribute('normal', new THREE.Float32BufferAttribute(pn, 3)); pg.setIndex(pi);
   const NOTCH = /* glsl */`uniform float uCut,uH0; bool inNotch(vec3 l){ vec2 b=vec2(${h}*(l.x-l.z),${h}*(l.x+l.z))*1000.; b=vec2(b.x,b.y-1000.*(1.-uCut)); return b.y>-.25*uCut&&b.y<1000.*uCut&&abs(b.x)<(205.+.10*b.y)*uCut; }`; // l in mm; x right, y toward the camera
   const patch = new THREE.Mesh(pg, material({
     lib: LIGHT + SKIN + NOTCH, uniforms: { ...tex, uCut: cut, uH0 }, cast: `varying vec3 vP,vN,vL; void main(){ if(inNotch(vL)) discard; gl_FragColor=vec4(1); }`,
-    vert: `varying vec3 vP,vN,vL; void main(){ vec3 l=position; float r=length(l.xz),k=smoothstep(9.4,6.,r); float hh=skinH(l.xz,max(log2(r*.0175/(6./2048.)),0.)); vL=l; vN=normalize(normal); l+=vN*(hh-uH0)*k; vec4 w=modelMatrix*vec4(l,1.); vP=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
+    vert: `varying vec3 vP,vN,vL; void main(){ vec3 l=position; float r=length(l.xz),k=smoothstep(9.4,6.,r); float hh=skinH(l.xz,max(log2(r*.0175/(6./${BK}.)),0.)); vL=l; vN=normalize(normal); l+=vN*(hh-uH0)*k; vec4 w=modelMatrix*vec4(l,1.); vP=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
     frag: `varying vec3 vP,vN,vL; void main(){ if(inNotch(vL)) discard; vec3 v=normalize(uCam-vP),n0=normalize(vN); float fp=length(fwidth(vL)); vec4 t; vec3 d=skinN(vL.xz,max(fp*.7,1e-5),t); float fine=smoothstep(.004,.0006,fp); vec3 q=vL*60.; d.xz+=fine*(vec2(tn(q*2.+.2).r,tn(q*2.+.7).r)-.5)*.30+fine*(vec2(tn(q*9.+.2).r,tn(q*9.+.7).r)-.5)*.16; vec3 n=normalize(n0+vec3(d.x,0.,d.z));
       vec3 c=skinTone(vL,t); c*=mix(1.,.86+.28*t.b,smoothstep(.02,.004,fp)); c=mix(c,vec3(.80,.60,.44),smoothstep(.012,.002,fp)*.45);
       Surf s=surf(n,v,c,mix(.40,.55,t.b)); s.ao=.35+.65*t.g; s.wrap=.25; s.sss=c*vec3(1.2,.6,.42)*.4; s.shadow=shadow(vP,n0); gl_FragColor=vec4(lit(s),1.); }`,
@@ -137,10 +140,10 @@ export async function build(ctx) {
     vert: `attribute vec3 tx,ty; attribute vec2 tuv; attribute float id; uniform float uCut; varying vec3 vP,vN,vX,vY,vQ; varying vec2 vT; void main(){ vec3 ap=vec3(${apex.map(x => x.toFixed(3))}); vec3 l=mix(ap,position,uCut); vQ=l; vT=tuv+(id<.5?vec2(0.):vec2(0.))+vec2(0.,(1.-uCut)*(l.y-position.y)*0.); vT.y=id<2.5?mix(tuv.y,l.y,1.-step(.999,uCut)):tuv.y; vN=normal; vX=tx; vY=ty; vec4 w=modelMatrix*vec4(l,1.); vP=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
     frag: /* glsl */`varying vec3 vP,vN,vX,vY,vQ; varying vec2 vT; uniform sampler2D tC1,tH1,tC2,tH2; uniform vec3 uBg; uniform float uFog,uH0;
     float l1,l2; float wt(vec2 p){ vec2 a=abs(p-vec2(${T1[0]}.,${T1[1]}.)); return smoothstep(31.,26.,max(a.x,a.y)); }
-    float H1(vec2 u){ const vec2 k=vec2(.5,-.5)/3072.; float r=textureLod(tH1,u,l1).r; if(l1<.3) r= .25*(textureLod(tH1,u+k.xx,0.).r+textureLod(tH1,u+k.xy,0.).r+textureLod(tH1,u+k.yx,0.).r+textureLod(tH1,u+k.yy,0.).r); return r; }
+    float H1(vec2 u){ const vec2 k=vec2(.5,-.5)/${S1}.; float r=textureLod(tH1,u,l1).r; if(l1<.3) r= .25*(textureLod(tH1,u+k.xx,0.).r+textureLod(tH1,u+k.xy,0.).r+textureLod(tH1,u+k.yx,0.).r+textureLod(tH1,u+k.yy,0.).r); return r; }
     float H(vec2 p){ float w=wt(p),a=0.; if(w>0.) a=H1((p-vec2(${T1[0]}.,${T1[1]}.))/${T1[2]}.+.5); if(w<1.) a=mix(textureLod(tH2,(p-vec2(${T2[0]}.,${T2[1]}.))/${T2[2]}.+.5,l2).r,a,w); return a; }
     void main(){ vec3 q=vQ*.001; if(q.y>${(D / 1000).toFixed(4)}+dot(q.xz,vec2(${gx.toFixed(5)},${gz.toFixed(5)}))-uH0+skinH(q.xz,0.)) discard;
-      vec3 v=normalize(uCam-vP),n0=normalize(vN),X=normalize(vX),Y=normalize(vY); vec3 tv=vec3(dot(v,X),dot(v,Y),max(dot(v,n0),.22)); float fp=max(length(dFdx(vT)),length(dFdy(vT))); l1=max(log2(fp/${(T1[2] / 3072).toFixed(5)})-.4,0.); l2=max(log2(fp/${(T2[2] / 2048).toFixed(5)})-.4,0.);
+      vec3 v=normalize(uCam-vP),n0=normalize(vN),X=normalize(vX),Y=normalize(vY); vec3 tv=vec3(dot(v,X),dot(v,Y),max(dot(v,n0),.22)); float fp=max(length(dFdx(vT)),length(dFdy(vT))); l1=max(log2(fp/${(T1[2] / S1).toFixed(5)})-.4,0.); l2=max(log2(fp/${(T2[2] / S2).toFixed(5)})-.4,0.);
       vec2 p=vT; float top=2.6,bot=-4.2; vec2 dv=tv.xy/tv.z; float rel=smoothstep(1.2,.12,fp); if(rel>0.){ float j=ign(gl_FragCoord.xy),st=(top-bot)/22.,z=top-st*j,pz=top; vec2 pp=vT+dv*top; float ph=0.; for(int i=0;i<23;i++){ vec2 c=vT+dv*z; float hh=H(c); if(hh>z){ float a=hh-z,b=pz-ph; float t=b/(a+b+1e-4); p=mix(pp,c,t); break; } pp=c; pz=z; ph=hh; z-=st; p=c; } p=mix(vT,p,rel); }
       float e=max(fp*.8,.036),h0=H(p); vec3 g=vec3((h0-H(p+vec2(e,0)))/e,(h0-H(p+vec2(0,e)))/e,1.); 
       float w=wt(p); vec4 a=texture2D(tC2,(p-vec2(${T2[0]}.,${T2[1]}.))/${T2[2]}.+.5,-.5); if(w>0.) a=mix(a,texture2D(tC1,(p-vec2(${T1[0]}.,${T1[1]}.))/${T1[2]}.+.5,-.5),w); vec3 c=a.rgb*a.rgb;
@@ -153,7 +156,7 @@ export async function build(ctx) {
 
   // ---- fine body hair
   const tris = []; for (let t = 0; t < ix.length; t += 3) { const a = ix[t] * 3; if (N[a + 1] > 0.45 && hg.attributes.tint.getZ(ix[t]) < 0.62) tris.push(t); }
-  const RV = stage(1, 0, 0), BV = stage(0, 0, 1), NH = 900, iR = new Float32Array(NH * 4), iD = new Float32Array(NH * 4), dir = V(...stage(-0.6, 0, -0.45)).normalize(); for (let i = 0; i < NH; i++) { let x, y, z, n; if (i < 60) { const a = R() * 6.28, q = 0.75 + 6.5 * Math.sqrt(R()); x = Math.cos(a) * q; z = Math.sin(a) * q; const o = onHand(x, z); y = o[0] - y0 + 0.005; n = o.slice(1); const a2 = x * RV[0] + z * RV[2], b2 = x * BV[0] + z * BV[2]; if (b2 > 0.1 && b2 < 3.6 && a2 > -1.2 && a2 < 4.2) x = 99; /* none between us and the tardigrade */ } else { const t = tris[Math.floor(R() * tris.length)], a = ix[t] * 3; x = P[a]; y = P[a + 1] - y0; z = P[a + 2]; n = [N[a], N[a + 1], N[a + 2]]; if (Math.hypot(x, z) < 7.5) x = 99; } iR.set([x, y - 0.02, z, 0.008 + 0.007 * R()], i * 4); const j = V(R() - 0.5, 0.15, R() - 0.5).multiplyScalar(0.7).add(dir); j.addScaledVector(V(...n), -j.dot(V(...n)) + 0.36 + 0.25 * R()).normalize(); iD.set([j.x, j.y, j.z, 2.2 + 4.6 * R() * R() + 1.5 * R()], i * 4); }
+  const RV = stage(1, 0, 0), BV = stage(0, 0, 1), NH = pick(900, 500), iR = new Float32Array(NH * 4), iD = new Float32Array(NH * 4), dir = V(...stage(-0.6, 0, -0.45)).normalize(); for (let i = 0; i < NH; i++) { let x, y, z, n; if (i < 60) { const a = R() * 6.28, q = 0.75 + 6.5 * Math.sqrt(R()); x = Math.cos(a) * q; z = Math.sin(a) * q; const o = onHand(x, z); y = o[0] - y0 + 0.005; n = o.slice(1); const a2 = x * RV[0] + z * RV[2], b2 = x * BV[0] + z * BV[2]; if (b2 > 0.1 && b2 < 3.6 && a2 > -1.2 && a2 < 4.2) x = 99; /* none between us and the tardigrade */ } else { const t = tris[Math.floor(R() * tris.length)], a = ix[t] * 3; x = P[a]; y = P[a + 1] - y0; z = P[a + 2]; n = [N[a], N[a + 1], N[a + 2]]; if (Math.hypot(x, z) < 7.5) x = 99; } iR.set([x, y - 0.02, z, 0.008 + 0.007 * R()], i * 4); const j = V(R() - 0.5, 0.15, R() - 0.5).multiplyScalar(0.7).add(dir); j.addScaledVector(V(...n), -j.dot(V(...n)) + 0.36 + 0.25 * R()).normalize(); iD.set([j.x, j.y, j.z, 2.2 + 4.6 * R() * R() + 1.5 * R()], i * 4); }
   const tube = new THREE.CylinderGeometry(1, 1, 1, 7, 14, true); tube.translate(0, 0.5, 0); const vg = new THREE.InstancedBufferGeometry(); vg.index = tube.index; for (const k of ['position', 'normal']) vg.setAttribute(k, tube.attributes[k]); vg.setAttribute('iR', new THREE.InstancedBufferAttribute(iR, 4)); vg.setAttribute('iD', new THREE.InstancedBufferAttribute(iD, 4)); vg.instanceCount = NH;
   const vel = new THREE.Mesh(vg, material({ lib: LIGHT, cast: true, alphaToCoverage: true,
     vert: `attribute vec4 iR,iD; varying vec3 vP,vN; varying float vA; void main(){ float t=position.y,r=iR.w*(1.-.9*t*t); float k=length(modelMatrix[0].xyz); float px=uPx*.5/k; vA=min(1.,r/px); r=max(r,px*step(.5,1.)); vec3 d=normalize(iD.xyz),dn=normalize(d-vec3(0,.85,0)*t*.9),s=normalize(cross(d,vec3(.2,1.,.1))),u=cross(s,dn); vec3 p=iR.xyz+(d*t-vec3(0,1,0)*t*t*.34)*iD.w; vec3 n=s*position.x+u*position.z; p+=n*r; vec4 w=modelMatrix*vec4(p,1.); vP=w.xyz; vN=n; gl_Position=projectionMatrix*viewMatrix*w; if(iR.x>90.) gl_Position=vec4(2,2,2,1); }`,

@@ -39,7 +39,7 @@ export function surface({ body = '', head = '', uniforms, vertHead = '', vertBod
     lib, uniforms, cast, defines: instanced ? { USE_INSTANCING_: 1 } : {}, ...rest,
     vert: VERT_SURF.replace('VERTEX_HEAD', vertHead).replace('VERTEX_BODY', vertBody),
     frag: `${head}
-void main(){ vec3 p=vP,n=normalize(vN),v=normalize(uCam-vP),l=vL; if(!gl_FrontFacing) n=-n; float ao=vAux.x,thick=vAux.y; vec4 tint=vTint; vec3 glow=vec3(0); float alpha=1.;
+void main(){ vec3 p=vP,n=normalize(vN),v=normalize(uCam-vP),l=vL; if(!gl_FrontFacing) n=-n; float ao=sat(vAux.x),thick=sat(vAux.y); vec4 tint=clamp(vTint,0.,1.); /* multisampling reads a little past the edge of a triangle */ vec3 glow=vec3(0); float alpha=1.;
   Surf s=surf(n,v,vec3(.5),.6); s.ao=ao; ${body}
   s.shadow*=shadow(p,normalize(vN)*sign(dot(vN,v)));
   vec3 c=lit(s)+glow; ${post} gl_FragColor=vec4(c,alpha); }`,

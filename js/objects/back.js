@@ -8,6 +8,7 @@ import { surface } from '../render/mesh.js';
 import * as A from '../astro.js';
 import { GROUND_Y } from '../shots.js';
 import { CAM_DIST, smooth } from '../engine.js';
+import { pick } from '../quality.js';
 
 const V = (...a) => new THREE.Vector3(...a);
 export const B = { // camera rays, shared by every full-screen shader
@@ -66,7 +67,7 @@ export async function build(ctx) {
     uniforms: { ...B, uGeo: { value: toGeo }, tE: { value: T('earth', wrap) }, tN: { value: T('earth_night', wrap) }, tC: { value: T('earth_cloud', { ...wrap, srgb: false }) }, t14: { value: T('giza14') }, t12: { value: T('giza12') }, t9: { value: T('giza9') }, t7: { value: T('giza7') },
       b14: { value: box(14) }, b12: { value: box(12) }, b9: { value: box(9) }, b7: { value: box(7) }, uCloud: { value: 0 }, uFade: { value: 1 } },
     frag: /* glsl */`varying vec2 vUv; uniform mat3 uGeo; uniform sampler2D tE,tN,tC,t14,t12,t9,t7; uniform vec4 b14,b12,b9,b7; uniform vec3 uCamM; uniform float uCloud,uFade;
-    vec3 tile(sampler2D t,vec4 b,vec2 m,vec3 c,float soft,float fp){ vec2 uv=(m-b.xy)*b.zw; vec2 e=min(uv,1.-uv); float w=smoothstep(0.,soft,min(e.x,e.y)); if(w<=0.) return c; vec2 gx=dFdx(m)*b.zw,gy=dFdy(m)*b.zw; vec3 k=fp<4.7e-7||max(length(gx),length(gy))>.2?textureLod(t,uv,log2(max(fp*b.z*2048.,1.))).rgb:textureGrad(t,uv,gx,gy).rgb; return mix(c,k,w); }
+    vec3 tile(sampler2D t,vec4 b,vec2 m,vec3 c,float soft,float fp){ vec2 uv=(m-b.xy)*b.zw; vec2 e=min(uv,1.-uv); float w=smoothstep(0.,soft,min(e.x,e.y)); if(w<=0.) return c; vec2 gx=dFdx(m)*b.zw,gy=dFdy(m)*b.zw; vec3 k=fp<4.7e-7||max(length(gx),length(gy))>.2?textureLod(t,uv,log2(max(fp*b.z*${pick(2048, 1024)}.,1.))).rgb:textureGrad(t,uv,gx,gy).rgb; return mix(c,k,w); }
     float dune(vec2 p,float fp){ float h=0.; // metres; each octave leaves once it is finer than a pixel
       float a; vec2 w=p; 
       a=smoothstep(8.,2.,fp); if(a>0.) h+=a*(tnl(vec3(p*.012,.3),0.).r-.5)*2.2;
@@ -81,7 +82,7 @@ export async function build(ctx) {
       vec3 P=uCamM+rd*(t*1000.);                                  // metres from the origin
       vec3 N=normalize((RE+uH0)*uUpC+rd*t); float grz=max(-dot(rd,N),.02),fp=t*1000.*uPx*.389/sqrt(grz); // pixel footprint, metres
       vec3 g=uGeo*N; float la=asin(clamp(g.z,-1.,1.)),lo=atan(g.y,g.x); vec2 ll=vec2(lo/6.283185+.5,la/PI+.5); vec2 m=vec2(lo,log(tan(PI*.25+la*.5))); float fr=fp/6.371e6;
-      float lod=log2(max(fr/6.283*8192.,1.)); vec3 base=textureLod(tE,ll,lod).rgb; vec3 c=base;
+      float lod=log2(max(fr/6.283*${pick(8192, 3072)}.,1.)); vec3 base=textureLod(tE,ll,lod).rgb; vec3 c=base;
       float ocean=smoothstep(.0,.02,base.b-base.r*1.12)*smoothstep(.30,.12,base.g);
       c=tile(t7,b7,m,c,.18,fr); c=tile(t9,b9,m,c,.14,fr); c=tile(t12,b12,m,c,.15,fr); c=tile(t14,b14,m,c,.2,fr);
       float sea=mix(ocean,smoothstep(-.005,.02,c.b-c.r*1.15)*smoothstep(.2,.08,c.r),smoothstep(.75,.95,dot(g,uGeo*vec3(0,1,0))));

@@ -1,5 +1,6 @@
 // Everything set in type: the object card, the live scale, markers, decade rings, the timeline.
 import { num, sci, inUnit, natural, mass, sup, niceBar } from './format.js';
+import { lift } from './quality.js';
 
 const $ = id => document.getElementById(id);
 const TAGS = { measured: 'Measured', estimated: 'Estimated', 'upper limit': 'Upper limit', disputed: 'Disputed' };
@@ -78,7 +79,7 @@ export class UI {
     const c = this.ctx, cv = c.canvas, { J } = this, em = parseFloat(getComputedStyle(document.body).fontSize);
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
     c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
-    const X = p => [w * (0.5 + p.x), h / 2 - p.y * w];
+    const mid = h / 2 - lift(w, h), X = p => [w * (0.5 + p.x), mid - p.y * w];
     const text = (s, x, y, a, size = 1, align = 'left', col = '244,239,228') => {
       c.font = `500 ${em * size}px "Alegreya Sans"`; c.textAlign = align; c.textBaseline = 'middle'; c.lineJoin = 'round';
       c.strokeStyle = `rgba(0,0,0,${0.4 * a})`; c.lineWidth = 3; c.strokeText(s, x, y); c.fillStyle = `rgba(${col},${a})`; c.fillText(s, x, y);

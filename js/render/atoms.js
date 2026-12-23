@@ -1,7 +1,8 @@
 // Atoms as ray-traced spheres on quads: exact silhouettes, exact depth, a quarter of a million at a time.
 import * as THREE from '../../vendor/three.module.js';
-import { material, caps, SHADOW_DEPTH, Pass } from './pipeline.js';
+import { material, caps, SHADOW_DEPTH, Pass, U } from './pipeline.js';
 import { COMMON, LIGHT } from './glsl.js';
+import { LITE, pick } from '../quality.js';
 
 const VDW = [1.2, 1.7, 1.55, 1.52, 1.8, 1.8, 1.4, 2.0].map(v => v / 10); // nm: H C N O P S Fe, bead (Bondi 1964)
 /**
@@ -10,10 +11,11 @@ const VDW = [1.2, 1.7, 1.55, 1.52, 1.8, 1.8, 1.4, 2.0].map(v => v / 10); // nm: 
  * matrices: optional array of Matrix4, one copy of the cloud each (drawn with an extra loop, not instancing).
  */
 export function atomCloud(buf, { scale = 0.001, radius = 1, palette, uniforms = {}, sss = 0.35, rough = 0.42, count, big = false, wob = 0 } = {}) {
+  if (LITE && !count) buf = shuffled(buf);
   const n = count ?? buf.byteLength / 8, g = new THREE.InstancedBufferGeometry(); g.index = Pass.quad.index; g.setAttribute('position', Pass.quad.attributes.position);
   const i16 = new THREE.InstancedInterleavedBuffer(new Int16Array(buf), 4), u8 = new THREE.InstancedInterleavedBuffer(new Uint8Array(buf), 8);
   g.setAttribute('iP', new THREE.InterleavedBufferAttribute(i16, 3, 0)); g.setAttribute('iK', new THREE.InterleavedBufferAttribute(u8, 2, 6)); g.instanceCount = n;
-  const u = { uR: { value: radius }, uQ: { value: scale }, uA: { value: 1 }, uVdw: { value: big ? VDW.map(() => 1) : VDW }, uClip: { value: new THREE.Vector4(0, 0, 0, 0) }, ...uniforms };
+  const u = { uR: { value: radius }, uQ: { value: scale }, uA: { value: 1 }, uPx: U.uPx, uVdw: { value: big ? VDW.map(() => 1) : VDW }, uClip: { value: new THREE.Vector4(0, 0, 0, 0) }, ...uniforms };
   const VAR = `varying vec3 vC,vW,vL; varying vec3 vK; varying float vR; varying vec2 vQ; uniform float uA;
 `;
   const hit = /* glsl */`vec3 rd=normalize(vW-uCam),o=uCam-vC; float b=dot(o,rd),q=dot(o,o)-vR*vR; vec3 pc=o-b*rd; float d2=dot(pc,pc),h=vR*vR-d2;`;
@@ -21,7 +23,7 @@ export function atomCloud(buf, { scale = 0.001, radius = 1, palette, uniforms = 
     lib: LIGHT + VAR, uniforms: u, alphaToCoverage: true,
     vert: /* glsl */`attribute vec3 iP; attribute vec2 iK; uniform float uR,uQ,uVdw[8]; uniform vec4 uClip;
 void main(){ vL=iP*uQ; ${wob ? `vL+=${wob.toFixed(4)}*(sin(uTime*vec3(1.1,1.3,.9)+iP.yzx*.004+iP.x*.01));` : ''} vec4 c=modelMatrix*vec4(vL,1.); float el=mod(iK.y,8.),k=length(modelMatrix[0].xyz); vK=vec3(iK.x/255.,el,floor(iK.y/8.)); vR=uVdw[int(el+.5)]*uR*k*uA; 
-  float mn=uPx*.62; vR=max(vR,mn*step(.05,uA)); vC=c.xyz; vQ=position.xy*1.02;
+  float mn=uPx*.62; vR=max(vR,mn*${pick('step(.05,uA)', 'smoothstep(.02,.4,uA)')}); vC=c.xyz; vQ=position.xy*1.02;
 #ifdef SHADOW
   vec3 f=normalize(uKeyDir),x=normalize(cross(f,vec3(.013,1.,.007))),y=cross(x,f); vW=c.xyz+(f+(x*position.x+y*position.y))*vR*1.02;
 #else
@@ -39,8 +41,14 @@ void main(){ ${hit} float px=uPx*(max(-b,0.)/2.57)*1.2, cov=sat((vR-sqrt(d2))/px
     cast: `void main(){ float h=1.-dot(vQ,vQ); if(h<0.) discard; gl_FragDepth=gl_FragCoord.z+(1.02-sqrt(h))*vR/${SHADOW_DEPTH.toFixed(3)}; gl_FragColor=vec4(1); }`, // the light is parallel, so this is exact
   });
   if (caps.early) { early(m); early(m.userData.shadow); }
-  const mesh = new THREE.Mesh(g, m); mesh.frustumCulled = false; mesh.userData.u = u; return mesh;
+  const mesh = new THREE.Mesh(g, m); mesh.frustumCulled = false; mesh.userData.u = u;
+  if (LITE && !count) mesh.onBeforeRender = () => { const e = mesh.matrixWorld.elements, f = share(Math.hypot(e[0], e[1], e[2]) * (big ? 1 : 0.17) * radius / u.uPx.value); g.instanceCount = Math.ceil(n * f); u.uR.value = radius / Math.sqrt(f); };
+  return mesh;
 }
+/** What part of a cloud to draw when its atoms are `px` pixels in radius. The rest is made up in size, so the same area stays covered. */
+export const share = px => Math.min(1, Math.max(0.12, (px / 3.4) ** 2));
+/** The same atoms in random order, so that any first part of the list is a fair sample of the whole. */
+function shuffled(buf) { const a = new BigUint64Array(buf.slice(0)); let s = 1; for (let i = a.length - 1; i > 0; i--) { s = Math.imul(s ^ s >>> 15, 0x2c1b3c6d) + 0x9e3779b9 | 0; const j = (s >>> 0) % (i + 1), t = a[i]; a[i] = a[j]; a[j] = t; } return a.buffer; }
 /** Promises the GPU that a sphere is never nearer than its card, which keeps early depth rejection despite gl_FragDepth. */
 function early(m) {
   const io = d => `#define varying ${d}\n#define attribute in\n#define texture2D texture\n#define EARLY\n`;
